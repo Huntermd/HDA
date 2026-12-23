@@ -1,6 +1,7 @@
 #include "HDA.h"
 #include "ppu.h"
-#include "stb_image_write.h"
+#include "HDXCore.h"
+#include <cstring>
 
 
 static const int bgSize[4][2] = {
@@ -11,10 +12,10 @@ static const int bgSize[4][2] = {
 };
 
 
-void scanlineRender(GBA* g);
-void drawOneScanline(GBA* g);
-void renderMode0(GBA* g);
-void resetScanline(GBA* g);
+void scanlineRender(struct GBA* g);
+void drawOneScanline(struct GBA* g);
+void renderMode0(struct GBA* g);
+void resetScanline(struct GBA* g);
 bool inWindow(uint16_t winH, uint16_t winV, int x, int y);
 uint8_t getWindowMask(int x, int y);
 ObjPixel getObjPixel(int x, int y, int objIndex);
@@ -45,7 +46,7 @@ void freePPU(PPU* p){
     delete[] p->framebuffer;
 }
 
-void ppuTick(GBA* g, int val){
+void ppuTick(struct GBA* g, int val){
     g->ppu->cycles += val;
     while (g->ppu->cycles >= 4) {
         g->ppu->cycles -= 4;
@@ -67,7 +68,7 @@ void ppuTick(GBA* g, int val){
     }
 }
 
-void pushBack(uint8_t index, GBA* g){
+void pushBack(uint8_t index, struct GBA* g){
     for (int i = 2; i >= index; --i){
         g->ppu->bgPriority[i + 1] = g->ppu->bgPriority[i];
 
@@ -80,6 +81,24 @@ void runPPUTest() {
     PPU ppu{};
     std::vector<uint8_t> rgb(240 * 160 * 3);
     if (!initPPU(&ppu)) return;
+
+    GBASystem gbaS;
+    if (!gbaS.loadBackground(HDA_SOURCE_DIR "/data/test.png", 0)) {
+        std::cerr << "Failed to load test.png\n";
+        freePPU(&ppu);
+        return;
+    }
+    gbaS.generateData();
+    const GBAOutput& gbaOutput = gbaS.getData();
+    std::memcpy(ppu.paletteRam, gbaOutput.paletteRam, sizeof gbaOutput.paletteRam);
+    std::memcpy(ppu.vram, gbaOutput.vram, sizeof gbaOutput.vram);
+
+    // Use the emulator's register decoder to update both raw and decoded fields.
+    struct GBA gba{};
+    gba.ppu = &ppu;
+    for (uint32_t offset = 0; offset < sizeof gbaOutput.registers; ++offset) {
+        ioWrite8(0x04000000 + offset, gbaOutput.registers[offset], &gba);
+    }
 
     for (int y = 0; y < 160; ++y) {
         drawTestScanline(&ppu, y);
@@ -127,7 +146,7 @@ void renderMode0Test(PPU* p, int y){
         // Loop BG0–BG3
         for (int bg = 0; bg < 4; bg++) {
 
-            if (!(dispcnt.data & (1 << bg)))
+            if (!(dispcnt.data & (1 << (8 + bg))))
                 continue; // BG disabled
 
             BGXCNT bgcnt = p->bg[bg].bgxcnt;
@@ -197,11 +216,11 @@ void renderMode0Test(PPU* p, int y){
 
 
 
-void scanlineRender(GBA* g){
+void scanlineRender(struct GBA* g){
  
 }
 
-void drawOneScanline(GBA* g){
+void drawOneScanline(struct GBA* g){
     switch (g->ppu->dispcnt.bgMode) {
     case 0: {
         renderMode0(g);
@@ -211,7 +230,7 @@ void drawOneScanline(GBA* g){
 
 }
 
-void renderMode0(GBA* g){
+void renderMode0(struct GBA* g){
     uint16_t y = g->ppu->VCOUNT & 0xF;
     DISPCNT dispcnt = g->ppu->dispcnt;
  
@@ -294,7 +313,7 @@ void renderMode0(GBA* g){
     }
 }
 
-void resetScanline(GBA* g){
+void resetScanline(struct GBA* g){
 }
 
 bool inWindow(uint16_t winH, uint16_t winV, int x, int y) {

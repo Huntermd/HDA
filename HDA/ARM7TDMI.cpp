@@ -83,8 +83,6 @@ void writePC(GBA* g, uint32_t data);
 
 
 
-ARM7TDMI::~ARM7TDMI(){
-}
 void ARM7TDMI::loadRegisters(uint32_t r, int index){
 	cpuRegisters.Register[index] = r;
 }
@@ -420,7 +418,7 @@ void enterIRQ(GBA* g){
 }
 
 bool loadBios(GBA* g){
-    std::ifstream file("C:\\Users\\hunte\\Myprojects\\HDA\\GBA_boot.bin", std::ios::binary | std::ios::ate);
+    std::ifstream file(HDA_SOURCE_DIR "/Gba_boot.bin", std::ios::binary | std::ios::ate);
 
     if (!file.is_open()) {
         std::cerr << "File failed to open" << "\n";

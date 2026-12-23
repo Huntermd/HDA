@@ -10,8 +10,11 @@
 using namespace std;
 
 int main(){
+	runPPUTest();
+	return 0;
+
 	GBA* gba = new GBA();
-	gba->fileName = "C:\\Users\\hunte\\Myprojects\\HDA\\armwrestler.gba";
+	gba->fileName = HDA_SOURCE_DIR "/armwrestler.gba";
 	gba->arm = new ARM7TDMI();
 	gba->bus = new Bus();
 	gba->ppu = new PPU();
