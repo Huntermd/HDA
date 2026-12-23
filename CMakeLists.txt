@@ -8,7 +8,15 @@ cmake_minimum_required (VERSION 3.8)
 
 project ("HDA")
 
+set(HDX_BUILD_DEV OFF CACHE BOOL "" FORCE)
+
+add_subdirectory(external/HDX)
+
 
 add_executable (HDA "HDA/HDA.cpp" "HDA/HDA.h" "HDA/ARM7TDMI.cpp" "HDA/ARM7TDMI.h" "HDA/Bus.cpp" "HDA/Bus.h" "HDA/json.hpp" "HDA/encoder.h" "HDA/encoder.cpp" "HDA/ppu.h" "HDA/ppu.cpp")
 
+target_link_libraries(HDA PRIVATE HDX::HDX)
 
+ target_compile_definitions(HDA PRIVATE
+        DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data"
+    )

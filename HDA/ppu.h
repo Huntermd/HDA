@@ -77,9 +77,9 @@ struct ObjPixel {
 
 
 typedef struct ppuT {
-	uint8_t* vram;
-	uint8_t* oam;
-	uint8_t* paletteRam;
+	uint8_t* vram = nullptr;
+	uint8_t* oam = nullptr;
+	uint8_t* paletteRam = nullptr;
 	DISPCNT dispcnt;
 	DISPSTAT dispstat;
 	BG bg[4];
@@ -114,6 +114,7 @@ typedef struct ppuT {
 	uint16_t BLDY=0;
 
 	uint16_t VCOUNT=0;
+	uint16_t* framebuffer = nullptr;
 	bgX bgPriority[4] = {null,null,null,null};
 	int cycles=0;
 	int dots=0;
@@ -125,4 +126,7 @@ bool initPPU(PPU *p);
 void freePPU(PPU *p);
 void ppuTick(GBA* g, int val);
 void pushBack(uint8_t index, GBA* g);
+void runPPUTest();
+void drawTestScanline(PPU* p, int y);
+void renderMode0Test(PPU* p, int y);
 #endif

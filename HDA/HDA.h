@@ -15,7 +15,7 @@ struct videoVariables {
 	//SDL_Renderer* render;
 	//SDL_Window* window;
 	//SDL_Texture* sdlTexture;
-	uint8_t *framebuffer;
+	uint16_t *framebuffer;
 };
 struct Timer {
 	uint16_t reload;

@@ -16,9 +16,13 @@ int main(){
 	gba->bus = new Bus();
 	gba->ppu = new PPU();
 
+	/*
+	
 	if (initSDL(gba) == -1) {
 		return 1;
 	}
+	
+	*/
 	
 	if (!initState(gba)) { 
 		freeMemory(gba);

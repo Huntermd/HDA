@@ -1,7 +1,6 @@
 #include "HDA.h"
-
-
 #include "ppu.h"
+#include "stb_image_write.h"
 
 
 static const int bgSize[4][2] = {
@@ -24,22 +23,15 @@ ObjPixel getObjPixel(int x, int y, int objIndex);
 bool initPPU(PPU *p){
     try {
 
-       p->vram = new uint8_t[96 * 1024];
-       p->oam = new uint8_t[1024];
-       p->paletteRam = new uint8_t[1024];
-        //g->arm->bios = new uint8_t[16 * 1024];
-       for (int i = 0; i < 98304; i++){
-           p->vram[i] = 0;
-
-       }
-        for (int i = 0; i < 1024; i++) {
-
-            p->oam[i] = 0;
-            p->paletteRam[i] = 0;
-
-        }
+        p->vram = new uint8_t[96 * 1024]{};
+        p->oam = new uint8_t[1024]{};
+        p->paletteRam = new uint8_t[1024]{};
+        p->framebuffer = new uint16_t[240 * 160]{};
     }
-    catch (const std::bad_alloc& e) {
+    catch (const std::bad_alloc&) {
+        freePPU(p);
+        p->vram = p->oam = p->paletteRam = nullptr;
+        p->framebuffer = nullptr;
         std::cerr << "File failed to allocate memory" << "\n";
         return false;
     }
@@ -50,6 +42,7 @@ void freePPU(PPU* p){
     delete[] p->vram;
     delete[] p->oam;
     delete[] p->paletteRam;
+    delete[] p->framebuffer;
 }
 
 void ppuTick(GBA* g, int val){
@@ -75,10 +68,131 @@ void ppuTick(GBA* g, int val){
 }
 
 void pushBack(uint8_t index, GBA* g){
-    for (int i = 4; i >=index; i--){
+    for (int i = 2; i >= index; --i){
         g->ppu->bgPriority[i + 1] = g->ppu->bgPriority[i];
 
     }
+}
+
+
+
+void runPPUTest() {
+    PPU ppu{};
+    std::vector<uint8_t> rgb(240 * 160 * 3);
+    if (!initPPU(&ppu)) return;
+
+    for (int y = 0; y < 160; ++y) {
+        drawTestScanline(&ppu, y);
+    }
+
+    // GBA palette colors store red in bits 0-4, green in 5-9 and blue in 10-14.
+    for (int i = 0; i < 240 * 160; ++i) {
+        const uint16_t color = ppu.framebuffer[i];
+        for (int channel = 0; channel < 3; ++channel) {
+            const int value = (color >> (channel * 5)) & 31;
+            rgb[i * 3 + channel] = static_cast<uint8_t>((value << 3) | (value >> 2));
+        }
+    }
+
+    freePPU(&ppu);
+    if (!stbi_write_png(DATA_DIR "/output2.png", 240, 160, 3, rgb.data(), 240 * 3)) {
+        std::cerr << "Failed to write " DATA_DIR "/output2.png\n";
+    }
+}
+
+void drawTestScanline(PPU* p, int y){
+
+    switch (p->dispcnt.bgMode) {
+    case 0: {
+        renderMode0Test(p,y);
+        break;
+    }
+    }
+}
+
+void renderMode0Test(PPU* p, int y){
+
+    //uint16_t y = g->ppu->VCOUNT & 0xF;
+    DISPCNT dispcnt = p->dispcnt;
+
+
+    for (int x = 0; x < 240; x++) {
+
+        uint16_t finalColor = 0; // backdrop color if nothing drawn
+        int bestPriority = 4;    // lower is better (0–3)
+
+        // Backdrop color (palette index 0)
+        finalColor = (p->paletteRam[1] << 8) | p->paletteRam[0];
+
+        // Loop BG0–BG3
+        for (int bg = 0; bg < 4; bg++) {
+
+            if (!(dispcnt.data & (1 << bg)))
+                continue; // BG disabled
+
+            BGXCNT bgcnt = p->bg[bg].bgxcnt;
+
+
+            if (bgcnt.bgPriority >= bestPriority)
+                continue;
+
+            bool is8bpp = (bgcnt.data >> 7) & 1;
+            int charBase = ((bgcnt.data >> 2) & 3) * 0x4000;
+            int screenBase = ((bgcnt.data >> 8) & 31) * 0x800;
+
+            int sizeIndex = (bgcnt.data >> 14) & 3;
+            int bgWidth = bgSize[sizeIndex][0];
+            int bgHeight = bgSize[sizeIndex][1];
+
+            int scrollX = p->bg[bg].bgscroll.x;
+            int scrollY = p->bg[bg].bgscroll.y;
+
+            int bgX = (x + scrollX) & (bgWidth - 1);
+            int bgY = (y + scrollY) & (bgHeight - 1);
+
+            int tileX = bgX >> 3;
+            int tileY = bgY >> 3;
+
+            int mapWidth = bgWidth >> 3;
+            int mapIndex = tileY * mapWidth + tileX;
+            int tileEntryAddress = screenBase + mapIndex * 2;
+            uint16_t tileEntry = (p->vram[tileEntryAddress + 1] << 8) | p->vram[tileEntryAddress];
+
+            int tileNum = tileEntry & 0x3FF;
+            bool hflip = (tileEntry >> 10) & 1;
+            bool vflip = (tileEntry >> 11) & 1;
+            int paletteBank = (tileEntry >> 12) & 0xF;
+
+            int px = bgX & 7;
+            int py = bgY & 7;
+
+            if (hflip) px = 7 - px;
+            if (vflip) py = 7 - py;
+
+            uint8_t colorIndex = 0;
+
+            if (is8bpp) {
+                int tileAddr = charBase + tileNum * 64;
+                colorIndex = p->vram[tileAddr + py * 8 + px];
+                if (colorIndex == 0) continue;
+
+                finalColor = (p->paletteRam[colorIndex * 2 + 1] << 8) | p->paletteRam[colorIndex * 2];
+            }
+            else {
+                int tileAddr = charBase + tileNum * 32;
+                uint8_t byte = p->vram[tileAddr + py * 4 + (px >> 1)];
+                colorIndex = (px & 1) ? (byte >> 4) : (byte & 0xF);
+                if (colorIndex == 0) continue;
+                const int tempAddress = (paletteBank * 16 + colorIndex) * 2;
+                finalColor = (p->paletteRam[tempAddress + 1] << 8) | p->paletteRam[tempAddress];
+            }
+
+            bestPriority = bgcnt.bgPriority;
+        }
+
+        p->framebuffer[y * 240 + x] = finalColor;
+    }
+
 }
 
 
@@ -104,7 +218,6 @@ void renderMode0(GBA* g){
 
     for (int x = 0; x < 240; x++) {
 
-        bool foundPixel = false;
         uint16_t finalColor = 0; // backdrop color if nothing drawn
         int bestPriority = 4;    // lower is better (0–3)
 
@@ -163,19 +276,18 @@ void renderMode0(GBA* g){
                 colorIndex = g->ppu->vram[tileAddr + py * 8 + px];
                 if (colorIndex == 0) continue;
 
-                finalColor = (g->ppu->paletteRam[colorIndex+1] << 8) | g->ppu->paletteRam[colorIndex];
+                finalColor = (g->ppu->paletteRam[colorIndex * 2 + 1] << 8) | g->ppu->paletteRam[colorIndex * 2];
             }
             else {
                 int tileAddr = charBase + tileNum * 32;
                 uint8_t byte = g->ppu->vram[tileAddr + py * 4 + (px >> 1)];
                 colorIndex = (px & 1) ? (byte >> 4) : (byte & 0xF);
                 if (colorIndex == 0) continue;
-                uint16_t tempAddress = paletteBank * 16 + colorIndex;
+                const int tempAddress = (paletteBank * 16 + colorIndex) * 2;
                 finalColor = (g->ppu->paletteRam[tempAddress + 1] << 8) | g->ppu->paletteRam[tempAddress];
             }
 
             bestPriority = bgcnt.bgPriority;
-            foundPixel = true;
         }
 
         g->video.framebuffer[y * 240 + x] = finalColor;

@@ -1,0 +1,3 @@
+[submodule "external/hdx"]
+	path = external/hdx
+	url = https://github.com/Huntermd/HDX.git
