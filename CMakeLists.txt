@@ -19,5 +19,4 @@ target_link_libraries(HDA PRIVATE HDX::HDX)
 
  target_compile_definitions(HDA PRIVATE
         HDA_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
-        DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data"
     )

@@ -114,8 +114,8 @@ void runPPUTest() {
     }
 
     freePPU(&ppu);
-    if (!stbi_write_png(DATA_DIR "/output2.png", 240, 160, 3, rgb.data(), 240 * 3)) {
-        std::cerr << "Failed to write " DATA_DIR "/output2.png\n";
+    if (!stbi_write_png(HDA_SOURCE_DIR "/data/output2.png", 240, 160, 3, rgb.data(), 240 * 3)) {
+        std::cerr << "Failed to write " HDA_SOURCE_DIR "/data/output2.png\n";
     }
 }
 
