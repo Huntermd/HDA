@@ -126,6 +126,23 @@ void drawTestScanline(PPU* p, int y){
         renderMode0Test(p,y);
         break;
     }
+    case 3:
+        renderMode3Test(p, y);
+        break;
+    }
+}
+
+void renderMode3Test(PPU* p, int y) {
+    if (y < 0 || y >= 160) return;
+
+    // Mode 3 uses a single 240x160 direct-color bitmap at VRAM offset zero.
+    const int row = y * 240;
+    const bool bg2Enabled = (p->dispcnt.data & (1 << 10)) != 0;
+    const bool forcedBlank = (p->dispcnt.data & (1 << 7)) != 0;
+    for (int x = 0; x < 240; ++x) {
+        const uint8_t* pixel = bg2Enabled ? p->vram + 2 * (row + x) : p->paletteRam;
+        p->framebuffer[row + x] = forcedBlank ? 0x7FFF
+            : (pixel[0] | (pixel[1] << 8)) & 0x7FFF;
     }
 }
 

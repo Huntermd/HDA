@@ -129,4 +129,5 @@ void pushBack(uint8_t index, GBA* g);
 void runPPUTest();
 void drawTestScanline(PPU* p, int y);
 void renderMode0Test(PPU* p, int y);
+void renderMode3Test(PPU* p, int y);
 #endif
