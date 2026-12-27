@@ -640,7 +640,7 @@ void ioWrite8(uint32_t address, uint8_t data, GBA* g){
 	case 0x000: // DISPCNT
 		// write/read dispcnt
 		g->ppu->dispcnt.data = (g->ppu->dispcnt.data & 0xFF00) | data;
-		g->ppu->dispcnt.bgMode = data & 3;
+		g->ppu->dispcnt.bgMode = data & 7;
 		g->ppu->dispcnt.framSelect = (data>>4) & 1;
 		g->ppu->dispcnt.hblankInterval = (data>>5) & 1;
 		g->ppu->dispcnt.obj_Vram_Mapping = (data>>6) & 1;

@@ -129,21 +129,50 @@ void drawTestScanline(PPU* p, int y){
     case 3:
         renderMode3Test(p, y);
         break;
+    case 4:
+        renderMode4Test(p, y);
+        break;
+    case 5:
+        renderMode5Test(p, y);
+        break;
+    }
+}
+
+static void renderBitmapTest(PPU* p, int y, int mode) {
+    if (y < 0 || y >= 160) return;
+
+    const int width = mode == 5 ? 160 : 240;
+    const int height = mode == 5 ? 128 : 160;
+    const uint16_t control = p->dispcnt.data;
+    const bool bg2Enabled = (control & (1 << 10)) != 0;
+    const bool forcedBlank = (control & (1 << 7)) != 0;
+    // Only modes 4 and 5 have a second framebuffer page.
+    const int page = (mode != 3 && (control & (1 << 4))) ? 0xA000 : 0;
+
+    for (int x = 0; x < 240; ++x) {
+        const uint8_t* color = p->paletteRam; // Backdrop outside BG2.
+        if (bg2Enabled && y < height && x < width) {
+            const int index = y * width + x;
+            if (mode == 4)
+                color = p->paletteRam + 2 * p->vram[page + index];
+            else
+                color = p->vram + page + 2 * index;
+        }
+        p->framebuffer[y * 240 + x] = forcedBlank ? 0x7FFF
+            : (color[0] | (color[1] << 8)) & 0x7FFF;
     }
 }
 
 void renderMode3Test(PPU* p, int y) {
-    if (y < 0 || y >= 160) return;
+    renderBitmapTest(p, y, 3);
+}
 
-    // Mode 3 uses a single 240x160 direct-color bitmap at VRAM offset zero.
-    const int row = y * 240;
-    const bool bg2Enabled = (p->dispcnt.data & (1 << 10)) != 0;
-    const bool forcedBlank = (p->dispcnt.data & (1 << 7)) != 0;
-    for (int x = 0; x < 240; ++x) {
-        const uint8_t* pixel = bg2Enabled ? p->vram + 2 * (row + x) : p->paletteRam;
-        p->framebuffer[row + x] = forcedBlank ? 0x7FFF
-            : (pixel[0] | (pixel[1] << 8)) & 0x7FFF;
-    }
+void renderMode4Test(PPU* p, int y) {
+    renderBitmapTest(p, y, 4);
+}
+
+void renderMode5Test(PPU* p, int y) {
+    renderBitmapTest(p, y, 5);
 }
 
 void renderMode0Test(PPU* p, int y){
