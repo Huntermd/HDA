@@ -126,6 +126,12 @@ void drawTestScanline(PPU* p, int y){
         renderMode0Test(p,y);
         break;
     }
+    case 1:
+        renderMode1Test(p, y);
+        break;
+    case 2:
+        renderMode2Test(p, y);
+        break;
     case 3:
         renderMode3Test(p, y);
         break;
@@ -138,8 +144,8 @@ void drawTestScanline(PPU* p, int y){
     }
 }
 
-// BG2 reference coordinates are signed 28-bit values with eight fractional bits.
-static int bg2Reference(uint16_t high, uint16_t low) {
+// Affine reference coordinates are signed 28-bit values with eight fractional bits.
+static int affineReference(uint16_t high, uint16_t low) {
     const int raw = ((high & 0x0FFF) << 16) | low;
     return (raw & 0x08000000) ? raw - 0x10000000 : raw;
 }
@@ -161,8 +167,8 @@ static void renderBitmapTest(PPU* p, int y, int mode) {
 
     // Static test registers describe the frame origin. Keep subpixel precision
     // across the scanline and clip before converting to integer coordinates.
-    int u = bg2Reference(p->BG2X_H, p->BG2X_L) + y * affineStep(p->BG2PB);
-    int v = bg2Reference(p->BG2Y_H, p->BG2Y_L) + y * affineStep(p->BG2PD);
+    int u = affineReference(p->BG2X_H, p->BG2X_L) + y * affineStep(p->BG2PB);
+    int v = affineReference(p->BG2Y_H, p->BG2Y_L) + y * affineStep(p->BG2PD);
     const int du = affineStep(p->BG2PA);
     const int dv = affineStep(p->BG2PC);
     for (int x = 0; x < 240; ++x, u += du, v += dv) {
@@ -191,92 +197,80 @@ void renderMode5Test(PPU* p, int y) {
     renderBitmapTest(p, y, 5);
 }
 
-void renderMode0Test(PPU* p, int y){
+static int textPixel(const PPU* p, int bg, int x, int y) {
+    const auto& layer = p->bg[bg];
+    const int cnt = layer.bgxcnt.data;
+    const auto& size = bgSize[cnt >> 14];
+    x = (x + layer.bgscroll.x) & (size[0] - 1);
+    y = (y + layer.bgscroll.y) & (size[1] - 1);
 
-    //uint16_t y = g->ppu->VCOUNT & 0xF;
-    DISPCNT dispcnt = p->dispcnt;
-
-
-    for (int x = 0; x < 240; x++) {
-
-        uint16_t finalColor = 0; // backdrop color if nothing drawn
-        int bestPriority = 4;    // lower is better (0–3)
-
-        // Backdrop color (palette index 0)
-        finalColor = (p->paletteRam[1] << 8) | p->paletteRam[0];
-
-        // Loop BG0–BG3
-        for (int bg = 0; bg < 4; bg++) {
-
-            if (!(dispcnt.data & (1 << (8 + bg))))
-                continue; // BG disabled
-
-            BGXCNT bgcnt = p->bg[bg].bgxcnt;
-
-
-            if (bgcnt.bgPriority >= bestPriority)
-                continue;
-
-            bool is8bpp = (bgcnt.data >> 7) & 1;
-            int charBase = ((bgcnt.data >> 2) & 3) * 0x4000;
-            int screenBase = ((bgcnt.data >> 8) & 31) * 0x800;
-
-            int sizeIndex = (bgcnt.data >> 14) & 3;
-            int bgWidth = bgSize[sizeIndex][0];
-            int bgHeight = bgSize[sizeIndex][1];
-
-            int scrollX = p->bg[bg].bgscroll.x;
-            int scrollY = p->bg[bg].bgscroll.y;
-
-            int bgX = (x + scrollX) & (bgWidth - 1);
-            int bgY = (y + scrollY) & (bgHeight - 1);
-
-            int tileX = bgX >> 3;
-            int tileY = bgY >> 3;
-
-            int mapWidth = bgWidth >> 3;
-            int mapIndex = tileY * mapWidth + tileX;
-            int tileEntryAddress = screenBase + mapIndex * 2;
-            uint16_t tileEntry = (p->vram[tileEntryAddress + 1] << 8) | p->vram[tileEntryAddress];
-
-            int tileNum = tileEntry & 0x3FF;
-            bool hflip = (tileEntry >> 10) & 1;
-            bool vflip = (tileEntry >> 11) & 1;
-            int paletteBank = (tileEntry >> 12) & 0xF;
-
-            int px = bgX & 7;
-            int py = bgY & 7;
-
-            if (hflip) px = 7 - px;
-            if (vflip) py = 7 - py;
-
-            uint8_t colorIndex = 0;
-
-            if (is8bpp) {
-                int tileAddr = charBase + tileNum * 64;
-                colorIndex = p->vram[tileAddr + py * 8 + px];
-                if (colorIndex == 0) continue;
-
-                finalColor = (p->paletteRam[colorIndex * 2 + 1] << 8) | p->paletteRam[colorIndex * 2];
-            }
-            else {
-                int tileAddr = charBase + tileNum * 32;
-                uint8_t byte = p->vram[tileAddr + py * 4 + (px >> 1)];
-                colorIndex = (px & 1) ? (byte >> 4) : (byte & 0xF);
-                if (colorIndex == 0) continue;
-                const int tempAddress = (paletteBank * 16 + colorIndex) * 2;
-                finalColor = (p->paletteRam[tempAddress + 1] << 8) | p->paletteRam[tempAddress];
-            }
-
-            bestPriority = bgcnt.bgPriority;
-        }
-
-        p->framebuffer[y * 240 + x] = finalColor;
-    }
-
+    // Text maps are arranged in 32x32 tile screen blocks.
+    const int block = (y >> 8) * (size[0] >> 8) + (x >> 8);
+    const int entry = ((y >> 3) & 31) * 32 + ((x >> 3) & 31);
+    const int addr = ((((cnt >> 8) & 31) + block) * 2048 + entry * 2) & 0xffff;
+    const int tile = p->vram[addr] | (p->vram[addr + 1] << 8);
+    const int px = (x & 7) ^ ((tile & 0x400) ? 7 : 0);
+    const int py = (y & 7) ^ ((tile & 0x800) ? 7 : 0);
+    const int base = ((cnt >> 2) & 3) * 0x4000;
+    const int offset = (tile & 1023) * 64 + py * 8 + px;
+    if (cnt & 0x80) return p->vram[(base + offset) & 0xffff];
+    const int packed = p->vram[(base + offset / 2) & 0xffff];
+    const int index = (packed >> (4 * (px & 1))) & 15;
+    return index ? (tile >> 12) * 16 + index : 0;
 }
 
+static int affineTilePixel(const PPU* p, int bg, int x, int y) {
+    const bool second = bg == 3;
+    const int cnt = p->bg[bg].bgxcnt.data;
+    const int side = 128 << (cnt >> 14);
+    int u = second ? affineReference(p->BG3X_H, p->BG3X_L)
+                   : affineReference(p->BG2X_H, p->BG2X_L);
+    int v = second ? affineReference(p->BG3Y_H, p->BG3Y_L)
+                   : affineReference(p->BG2Y_H, p->BG2Y_L);
+    u += x * affineStep(second ? p->BG3PA : p->BG2PA)
+       + y * affineStep(second ? p->BG3PB : p->BG2PB);
+    v += x * affineStep(second ? p->BG3PC : p->BG2PC)
+       + y * affineStep(second ? p->BG3PD : p->BG2PD);
+    if (!(cnt & 0x2000) && (u < 0 || v < 0 || u >= side * 256 || v >= side * 256))
+        return 0;
+    x = (static_cast<unsigned>(u) >> 8) & (side - 1);
+    y = (static_cast<unsigned>(v) >> 8) & (side - 1);
 
+    // Affine maps use a linear array of one-byte tile numbers.
+    const int map = ((cnt >> 8) & 31) * 2048;
+    const int tile = p->vram[(map + (y / 8) * (side / 8) + x / 8) & 0xffff];
+    const int base = ((cnt >> 2) & 3) * 0x4000;
+    return p->vram[base + tile * 64 + (y & 7) * 8 + (x & 7)];
+}
+
+static void renderTiledTest(PPU* p, int y, int mode) {
+    if (y < 0 || y >= 160) return;
+    const int control = p->dispcnt.data;
+    const int first = mode == 2 ? 2 : 0;
+    const int end = mode == 1 ? 3 : 4;
+    for (int x = 0; x < 240; ++x) {
+        int color = 0;
+        int best = 4;
+        // Lower BG number wins ties. Transparent pixels leave lower layers visible.
+        for (int bg = first; bg < end; ++bg) {
+            if (!(control & (0x100 << bg))) continue;
+            const int priority = p->bg[bg].bgxcnt.data & 3;
+            if (priority >= best) continue;
+            const int index = (mode != 0 && bg >= 2)
+                ? affineTilePixel(p, bg, x, y) : textPixel(p, bg, x, y);
+            if (index) {
+                color = index * 2;
+                best = priority;
+            }
+        }
+        p->framebuffer[y * 240 + x] = (control & 0x80) ? 0x7fff :
+            (p->paletteRam[color] | (p->paletteRam[color + 1] << 8)) & 0x7fff;
+    }
+}
+
+void renderMode0Test(PPU* p, int y) { renderTiledTest(p, y, 0); }
+void renderMode1Test(PPU* p, int y) { renderTiledTest(p, y, 1); }
+void renderMode2Test(PPU* p, int y) { renderTiledTest(p, y, 2); }
 
 void scanlineRender(struct GBA* g){
  

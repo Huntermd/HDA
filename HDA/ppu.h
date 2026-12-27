@@ -55,8 +55,8 @@ struct BGXCNT {
 };
 
 struct BGXSCROLL {
-	uint8_t x=0;
-	uint8_t y=0;
+	uint16_t x=0;
+	uint16_t y=0;
 };
 
 struct BG {
@@ -98,10 +98,10 @@ typedef struct ppuT {
 	uint16_t BG2PC = 0;
 	uint16_t BG2PD = 0x0100;
 
-	uint16_t BG3PA = 0;
+	uint16_t BG3PA = 0x0100;
 	uint16_t BG3PB = 0;
 	uint16_t BG3PC = 0;
-	uint16_t BG3PD = 0;
+	uint16_t BG3PD = 0x0100;
 
 	WINX win[2];
 	uint16_t WININ = 0;
@@ -129,6 +129,8 @@ void pushBack(uint8_t index, GBA* g);
 void runPPUTest();
 void drawTestScanline(PPU* p, int y);
 void renderMode0Test(PPU* p, int y);
+void renderMode1Test(PPU* p, int y);
+void renderMode2Test(PPU* p, int y);
 void renderMode3Test(PPU* p, int y);
 void renderMode4Test(PPU* p, int y);
 void renderMode5Test(PPU* p, int y);
