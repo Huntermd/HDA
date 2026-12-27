@@ -93,10 +93,10 @@ typedef struct ppuT {
 	uint16_t BG3Y_H = 0;
 	uint16_t BG3Y_L = 0;
 
-	uint16_t BG2PA = 0;
+	uint16_t BG2PA = 0x0100;
 	uint16_t BG2PB = 0;
 	uint16_t BG2PC = 0;
-	uint16_t BG2PD = 0;
+	uint16_t BG2PD = 0x0100;
 
 	uint16_t BG3PA = 0;
 	uint16_t BG3PB = 0;

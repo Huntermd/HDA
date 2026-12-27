@@ -138,6 +138,16 @@ void drawTestScanline(PPU* p, int y){
     }
 }
 
+// BG2 reference coordinates are signed 28-bit values with eight fractional bits.
+static int bg2Reference(uint16_t high, uint16_t low) {
+    const int raw = ((high & 0x0FFF) << 16) | low;
+    return (raw & 0x08000000) ? raw - 0x10000000 : raw;
+}
+
+static int affineStep(uint16_t value) {
+    return (value & 0x8000) ? value - 0x10000 : value;
+}
+
 static void renderBitmapTest(PPU* p, int y, int mode) {
     if (y < 0 || y >= 160) return;
 
@@ -149,10 +159,16 @@ static void renderBitmapTest(PPU* p, int y, int mode) {
     // Only modes 4 and 5 have a second framebuffer page.
     const int page = (mode != 3 && (control & (1 << 4))) ? 0xA000 : 0;
 
-    for (int x = 0; x < 240; ++x) {
+    // Static test registers describe the frame origin. Keep subpixel precision
+    // across the scanline and clip before converting to integer coordinates.
+    int u = bg2Reference(p->BG2X_H, p->BG2X_L) + y * affineStep(p->BG2PB);
+    int v = bg2Reference(p->BG2Y_H, p->BG2Y_L) + y * affineStep(p->BG2PD);
+    const int du = affineStep(p->BG2PA);
+    const int dv = affineStep(p->BG2PC);
+    for (int x = 0; x < 240; ++x, u += du, v += dv) {
         const uint8_t* color = p->paletteRam; // Backdrop outside BG2.
-        if (bg2Enabled && y < height && x < width) {
-            const int index = y * width + x;
+        if (bg2Enabled && u >= 0 && u < width * 256 && v >= 0 && v < height * 256) {
+            const int index = (v >> 8) * width + (u >> 8);
             if (mode == 4)
                 color = p->paletteRam + 2 * p->vram[page + index];
             else
