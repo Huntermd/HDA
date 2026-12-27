@@ -154,6 +154,59 @@ static int affineStep(uint16_t value) {
     return (value & 0x8000) ? value - 0x10000 : value;
 }
 
+int gatherSpritesForScanline(Sprite* sArr, PPU* ppu, int y) {
+    if (!sArr || !ppu || !ppu->oam || y < 0 || y >= 160) return 0;
+
+    const auto read16 = [ppu](int offset) -> uint16_t {
+        return ppu->oam[offset] | (ppu->oam[offset + 1] << 8);
+    };
+
+    int count = 0;
+    for (int i = 0; i < 128; ++i) {
+        const int base = i * 8;
+        const uint16_t attr0 = read16(base);
+        const uint16_t attr1 = read16(base + 2);
+        const uint16_t attr2 = read16(base + 4);
+        // The test harness treats zero-filled entries as unused.
+        if (!(attr0 | attr1 | attr2)) continue;
+
+        const bool affine = attr0 & 0x100;
+        if (!affine && (attr0 & 0x200)) continue;
+        const auto size = objSize[attr0 >> 14][attr1 >> 14];
+        if (!size.h) continue;
+
+        Sprite sprite{};
+        sprite.affine = affine;
+        sprite.doubleSize = affine && (attr0 & 0x200);
+        sprite.width = size.w;
+        sprite.height = size.h;
+        sprite.y = attr0 & 0xff;
+        if (((y - sprite.y) & 0xff) >= sprite.displayHeight()) continue;
+
+        sprite.x = attr1 & 0x1ff;
+        if (sprite.x >= 256) sprite.x -= 512;
+        sprite.is256color = attr0 & 0x2000;
+        sprite.baseTile = attr2 & 0x3ff;
+        sprite.priority = (attr2 >> 10) & 3;
+        sprite.paletteN = attr2 >> 12;
+        if (affine) {
+            // The fourth halfwords of four consecutive OAM entries form one matrix.
+            sprite.affineIndex = (attr1 >> 9) & 31;
+            const int matrix = sprite.affineIndex * 32;
+            sprite.pa = affineStep(read16(matrix + 6));
+            sprite.pb = affineStep(read16(matrix + 14));
+            sprite.pc = affineStep(read16(matrix + 22));
+            sprite.pd = affineStep(read16(matrix + 30));
+        } else {
+            sprite.hflip = attr1 & 0x1000;
+            sprite.vflip = attr1 & 0x2000;
+        }
+        sprite.hasSprite = true;
+        sArr[count++] = sprite;
+    }
+    return count;
+}
+
 static void renderBitmapTest(PPU* p, int y, int mode) {
     if (y < 0 || y >= 160) return;
 

@@ -82,6 +82,13 @@ struct Sprite {
     bool hflip, vflip, is256color;
     bool hasSprite = false;
     int priority;
+    bool affine = false;
+    bool doubleSize = false;
+    uint8_t affineIndex = 0;
+    int16_t pa = 256, pb = 0, pc = 0, pd = 256; // Signed 8.8 matrix
+
+    int displayWidth() const { return doubleSize ? width * 2 : width; }
+    int displayHeight() const { return doubleSize ? height * 2 : height; }
 };
 
 struct ObjPixel {
@@ -143,6 +150,8 @@ void freePPU(PPU *p);
 void ppuTick(GBA* g, int val);
 void pushBack(uint8_t index, GBA* g);
 void runPPUTest();
+// sArr must hold 128 sprites. Only the first returned count entries are valid.
+int gatherSpritesForScanline(Sprite* sArr, PPU* ppu, int y);
 void drawTestScanline(PPU* p, int y);
 void renderMode0Test(PPU* p, int y);
 void renderMode1Test(PPU* p, int y);
