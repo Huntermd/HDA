@@ -68,6 +68,22 @@ struct WINX {
 	uint16_t H=0;
 	uint16_t V=0;
 };
+
+static const struct { uint8_t w, h; } objSize[4][4] = {
+    // Size          0         1         2         3
+    /* square */ { {8, 8},  {16, 16}, {32, 32}, {64, 64} },
+    /* wide   */ { {16, 8}, {32, 8},  {32, 16}, {64, 32} },
+    /* tall   */ { {8, 16}, {8, 32},  {16, 32}, {32, 64} },
+    /* invalid*/ { {0, 0},  {0, 0},   {0, 0},   {0, 0}   },
+};
+
+struct Sprite {
+    int x, y, width, height, baseTile, paletteN;
+    bool hflip, vflip, is256color;
+    bool hasSprite = false;
+    int priority;
+};
+
 struct ObjPixel {
 	bool visible;
 	uint16_t color;
