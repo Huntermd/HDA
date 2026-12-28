@@ -11,8 +11,7 @@ using namespace std;
 
 #ifndef HDA_TEST_BUILD
 int main(){
-	runPPUTest();
-	return 0;
+	return runPPUTest() ? 0 : 1;
 
 	GBA* gba = new GBA();
 	gba->fileName = HDA_SOURCE_DIR "/armwrestler.gba";

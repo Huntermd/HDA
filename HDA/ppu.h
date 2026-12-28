@@ -150,7 +150,7 @@ bool initPPU(PPU *p);
 void freePPU(PPU *p);
 void ppuTick(GBA* g, int val);
 void pushBack(uint8_t index, GBA* g);
-void runPPUTest();
+bool runPPUTest();
 // sArr must hold 128 sprites. Only the first returned count entries are valid.
 int gatherSpritesForScanline(Sprite* sArr, PPU* ppu, int y);
 constexpr uint16_t transparentPixel = 0x8000;

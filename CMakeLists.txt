@@ -13,7 +13,7 @@ set(HDX_BUILD_DEV OFF CACHE BOOL "" FORCE)
 add_subdirectory(external/hdx)
 
 
-add_executable (HDA "HDA/HDA.cpp" "HDA/HDA.h" "HDA/ARM7TDMI.cpp" "HDA/ARM7TDMI.h" "HDA/Bus.cpp" "HDA/Bus.h" "HDA/json.hpp" "HDA/encoder.h" "HDA/encoder.cpp" "HDA/ppu.h" "HDA/ppu.cpp")
+add_executable (HDA "HDA/PPUTest.cpp" "HDA/HDA.cpp" "HDA/HDA.h" "HDA/ARM7TDMI.cpp" "HDA/ARM7TDMI.h" "HDA/Bus.cpp" "HDA/Bus.h" "HDA/json.hpp" "HDA/encoder.h" "HDA/encoder.cpp" "HDA/ppu.h" "HDA/ppu.cpp")
 
 target_link_libraries(HDA PRIVATE HDX::HDX)
 
@@ -30,4 +30,6 @@ if(HDA_BUILD_TESTS)
     target_link_libraries(HDAWindowTest PRIVATE HDX::HDX)
     target_compile_definitions(HDAWindowTest PRIVATE HDA_TEST_BUILD HDA_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME PPUWindows COMMAND HDAWindowTest)
+    add_test(NAME PPURegression COMMAND HDA)
+    set_tests_properties(PPURegression PROPERTIES ENVIRONMENT "HDA_PPU_SEED=12345")
 endif()

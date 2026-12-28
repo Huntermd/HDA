@@ -1,7 +1,5 @@
 #include "HDA.h"
 #include "ppu.h"
-#include "HDXCore.h"
-#include <cstring>
 
 
 static const int bgSize[4][2] = {
@@ -75,49 +73,6 @@ void pushBack(uint8_t index, struct GBA* g){
 }
 
 
-
-void runPPUTest() {
-    PPU ppu{};
-    std::vector<uint8_t> rgb(240 * 160 * 3);
-    if (!initPPU(&ppu)) return;
-
-    GBASystem gbaS;
-    if (!gbaS.loadBackground(HDA_SOURCE_DIR "/data/test.png", 0)) {
-        std::cerr << "Failed to load test.png\n";
-        freePPU(&ppu);
-        return;
-    }
-    gbaS.generateData();
-    const GBAOutput& gbaOutput = gbaS.getData();
-    std::memcpy(ppu.paletteRam, gbaOutput.paletteRam, sizeof gbaOutput.paletteRam);
-    std::memcpy(ppu.oam, gbaOutput.oam, sizeof gbaOutput.oam);
-    std::memcpy(ppu.vram, gbaOutput.vram, sizeof gbaOutput.vram);
-
-    // Use the emulator's register decoder to update both raw and decoded fields.
-    struct GBA gba{};
-    gba.ppu = &ppu;
-    for (uint32_t offset = 0; offset < sizeof gbaOutput.registers; ++offset) {
-        ioWrite8(0x04000000 + offset, gbaOutput.registers[offset], &gba);
-    }
-
-    for (int y = 0; y < 160; ++y) {
-        drawTestScanline(&ppu, y);
-    }
-
-    // GBA palette colors store red in bits 0-4, green in 5-9 and blue in 10-14.
-    for (int i = 0; i < 240 * 160; ++i) {
-        const uint16_t color = ppu.framebuffer[i];
-        for (int channel = 0; channel < 3; ++channel) {
-            const int value = (color >> (channel * 5)) & 31;
-            rgb[i * 3 + channel] = static_cast<uint8_t>((value << 3) | (value >> 2));
-        }
-    }
-
-    freePPU(&ppu);
-    if (!stbi_write_png(HDA_SOURCE_DIR "/data/output2.png", 240, 160, 3, rgb.data(), 240 * 3)) {
-        std::cerr << "Failed to write " HDA_SOURCE_DIR "/data/output2.png\n";
-    }
-}
 
 void drawTestScanline(PPU* p, int y){
 
