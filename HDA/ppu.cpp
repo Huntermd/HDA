@@ -16,8 +16,7 @@ void scanlineRender(struct GBA* g);
 void drawOneScanline(struct GBA* g);
 void renderMode0(struct GBA* g);
 void resetScanline(struct GBA* g);
-bool inWindow(uint16_t winH, uint16_t winV, int x, int y);
-uint8_t getWindowMask(int x, int y);
+
 
 
 
@@ -258,7 +257,29 @@ struct PixelRow {
     uint8_t objMode;
 };
 
+// Window bounds are start-inclusive and end-exclusive on each axis.
+static bool inWindowRange(uint16_t bounds, int pos) {
+    const int start = bounds >> 8;
+    const int end = bounds & 255;
+    return start <= end ? pos >= start && pos < end : pos >= start || pos < end;
+}
+
+static uint8_t getWindowMask(const PPU* p, int x, int y, bool objWindow) {
+    const int control = p->dispcnt.data;
+    if (!(control & 0xe000)) return 0x3f;
+
+    // WIN0 takes precedence over WIN1, then OBJ window, then outside.
+    for (int i = 0; i < 2; ++i) {
+        if ((control & (0x2000 << i)) && inWindowRange(p->win[i].H, x)
+            && inWindowRange(p->win[i].V, y))
+            return (p->WININ >> (8 * i)) & 0x3f;
+    }
+    const bool insideObj = (control & 0x8000) && objWindow;
+    return (p->WINOUT >> (insideObj ? 8 : 0)) & 0x3f;
+}
+
 struct Scanline {
+    bool objWindow[240]{};
     PixelRow backgrounds[4];
     PixelRow objects[128];
     int bgCount = 0;
@@ -285,20 +306,25 @@ struct Scanline {
             row.layer = 4;
             row.priority = sprite.priority;
             row.objMode = sprite.objMode;
-            for (int x = 0; x < 240; ++x)
+            for (int x = 0; x < 240; ++x) {
                 row.colors[x] = getSpritePixel(p, sprite, x, y);
+                if (row.objMode == 2 && row.colors[x] != transparentPixel)
+                    objWindow[x] = true;
+            }
         }
     }
 
-    uint16_t compose(int x) const {
+    // Bits 0..4 enable layers. Bit 5 is reserved for the color-effects stage.
+    uint16_t compose(int x, uint8_t mask) const {
         const PixelRow* top = nullptr;
         for (int i = 0; i < bgCount; ++i) {
             const auto& bg = backgrounds[i];
-            if (bg.colors[x] == transparentPixel) continue;
+            if (!(mask & (1 << bg.layer)) || bg.colors[x] == transparentPixel) continue;
             if (!top || bg.priority < top->priority ||
                 (bg.priority == top->priority && bg.layer < top->layer))
                 top = &bg;
         }
+        if (!(mask & 0x10)) return top ? top->colors[x] : backdrop;
         // OBJ overlap is resolved in OAM order. OBJ wins ties against BG.
         for (int i = 0; i < objCount; ++i) {
             const auto& obj = objects[i];
@@ -312,8 +338,10 @@ struct Scanline {
     void finish(PPU* p, int y) {
         gatherObjects(p, y);
         const bool blank = p->dispcnt.data & 0x80;
-        for (int x = 0; x < 240; ++x)
-            p->framebuffer[y * 240 + x] = blank ? 0x7fff : compose(x);
+        for (int x = 0; x < 240; ++x) {
+            const uint8_t mask = getWindowMask(p, x, y, objWindow[x]);
+            p->framebuffer[y * 240 + x] = blank ? 0x7fff : compose(x, mask);
+        }
     }
 };
 
@@ -531,19 +559,4 @@ void renderMode0(struct GBA* g){
 }
 
 void resetScanline(struct GBA* g){
-}
-
-bool inWindow(uint16_t winH, uint16_t winV, int x, int y) {
-    int left = (winH >> 8) & 0xFF;
-    int right = winH & 0xFF;
-    int top = (winV >> 8) & 0xFF;
-    int bot = winV & 0xFF;
-
-    // Ignore wrapping for now (fine for Pokémon)
-    return x >= left && x < right && y >= top && y < bot;
-}
-uint8_t getWindowMask(int x, int y) {
-    
-
-    return 0 & 0x3F;             // Outside window
 }

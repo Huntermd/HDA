@@ -20,3 +20,14 @@ target_link_libraries(HDA PRIVATE HDX::HDX)
  target_compile_definitions(HDA PRIVATE
         HDA_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
     )
+
+option(HDA_BUILD_TESTS "Build HDA rendering tests" OFF)
+if(HDA_BUILD_TESTS)
+    enable_testing()
+    get_target_property(HDA_SOURCES HDA SOURCES)
+    add_executable(HDAWindowTest tests/WindowTest.cpp ${HDA_SOURCES})
+    target_include_directories(HDAWindowTest PRIVATE HDA)
+    target_link_libraries(HDAWindowTest PRIVATE HDX::HDX)
+    target_compile_definitions(HDAWindowTest PRIVATE HDA_TEST_BUILD HDA_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME PPUWindows COMMAND HDAWindowTest)
+endif()

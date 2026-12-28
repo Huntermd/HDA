@@ -9,6 +9,7 @@
 
 using namespace std;
 
+#ifndef HDA_TEST_BUILD
 int main(){
 	runPPUTest();
 	return 0;
@@ -57,6 +58,7 @@ int main(){
 	
 	return 0;
 }
+#endif
 
 bool initState(GBA *gba){
 	//init cpu
