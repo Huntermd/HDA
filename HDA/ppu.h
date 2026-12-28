@@ -55,8 +55,8 @@ struct BGXCNT {
 };
 
 struct BGXSCROLL {
-	uint8_t x=0;
-	uint8_t y=0;
+	uint16_t x=0;
+	uint16_t y=0;
 };
 
 struct BG {
@@ -68,6 +68,30 @@ struct WINX {
 	uint16_t H=0;
 	uint16_t V=0;
 };
+
+static const struct { uint8_t w, h; } objSize[4][4] = {
+    // Size          0         1         2         3
+    /* square */ { {8, 8},  {16, 16}, {32, 32}, {64, 64} },
+    /* wide   */ { {16, 8}, {32, 8},  {32, 16}, {64, 32} },
+    /* tall   */ { {8, 16}, {8, 32},  {16, 32}, {32, 64} },
+    /* invalid*/ { {0, 0},  {0, 0},   {0, 0},   {0, 0}   },
+};
+
+struct Sprite {
+    int x, y, width, height, baseTile, paletteN;
+    bool hflip, vflip, is256color;
+    bool hasSprite = false;
+    int priority;
+    uint8_t objMode = 0;
+    bool affine = false;
+    bool doubleSize = false;
+    uint8_t affineIndex = 0;
+    int16_t pa = 256, pb = 0, pc = 0, pd = 256; // Signed 8.8 matrix
+
+    int displayWidth() const { return doubleSize ? width * 2 : width; }
+    int displayHeight() const { return doubleSize ? height * 2 : height; }
+};
+
 struct ObjPixel {
 	bool visible;
 	uint16_t color;
@@ -93,15 +117,15 @@ typedef struct ppuT {
 	uint16_t BG3Y_H = 0;
 	uint16_t BG3Y_L = 0;
 
-	uint16_t BG2PA = 0;
+	uint16_t BG2PA = 0x0100;
 	uint16_t BG2PB = 0;
 	uint16_t BG2PC = 0;
-	uint16_t BG2PD = 0;
+	uint16_t BG2PD = 0x0100;
 
-	uint16_t BG3PA = 0;
+	uint16_t BG3PA = 0x0100;
 	uint16_t BG3PB = 0;
 	uint16_t BG3PC = 0;
-	uint16_t BG3PD = 0;
+	uint16_t BG3PD = 0x0100;
 
 	WINX win[2];
 	uint16_t WININ = 0;
@@ -126,7 +150,17 @@ bool initPPU(PPU *p);
 void freePPU(PPU *p);
 void ppuTick(GBA* g, int val);
 void pushBack(uint8_t index, GBA* g);
-void runPPUTest();
+bool runPPUTest();
+// sArr must hold 128 sprites. Only the first returned count entries are valid.
+int gatherSpritesForScanline(Sprite* sArr, PPU* ppu, int y);
+constexpr uint16_t transparentPixel = 0x8000;
+constexpr uint16_t transparentOBJ = transparentPixel; // Outside the 15-bit color range.
+uint16_t getSpritePixel(PPU* ppu, const Sprite& s, int x, int y);
 void drawTestScanline(PPU* p, int y);
 void renderMode0Test(PPU* p, int y);
+void renderMode1Test(PPU* p, int y);
+void renderMode2Test(PPU* p, int y);
+void renderMode3Test(PPU* p, int y);
+void renderMode4Test(PPU* p, int y);
+void renderMode5Test(PPU* p, int y);
 #endif

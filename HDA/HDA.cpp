@@ -9,9 +9,12 @@
 
 using namespace std;
 
+#ifndef HDA_TEST_BUILD
 int main(){
+	return runPPUTest() ? 0 : 1;
+
 	GBA* gba = new GBA();
-	gba->fileName = "C:\\Users\\hunte\\Myprojects\\HDA\\armwrestler.gba";
+	gba->fileName = HDA_SOURCE_DIR "/armwrestler.gba";
 	gba->arm = new ARM7TDMI();
 	gba->bus = new Bus();
 	gba->ppu = new PPU();
@@ -54,6 +57,7 @@ int main(){
 	
 	return 0;
 }
+#endif
 
 bool initState(GBA *gba){
 	//init cpu

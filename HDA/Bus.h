@@ -1,6 +1,7 @@
 #pragma once
 #ifndef BUS_H
 #define BUS_H
+#include <cstddef>
 #include <cstdint>
 #include <new>
 struct GBA;
@@ -18,7 +19,7 @@ struct WaitStates {
 };
 typedef struct gamepak_T {
 	uint8_t* gamepak;
-	size_t size;
+	std::size_t size;
 }gamepak;
 struct ioRegisters {
 	// Video
@@ -62,6 +63,7 @@ typedef struct Bus_T {
 bool initBus(Bus *b, const char* file);
 void freeBus(Bus* b);
 bool loadGamePak(Bus* bus, const char* f);
+void ioWrite8(uint32_t address, uint8_t data, GBA* g);
 void busWrite8(uint32_t address, uint8_t data, GBA* g);
 void busWrite16(uint32_t address, uint16_t data, GBA* g);
 void busWrite32(uint32_t address, uint32_t data, GBA* g);

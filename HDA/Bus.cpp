@@ -640,7 +640,7 @@ void ioWrite8(uint32_t address, uint8_t data, GBA* g){
 	case 0x000: // DISPCNT
 		// write/read dispcnt
 		g->ppu->dispcnt.data = (g->ppu->dispcnt.data & 0xFF00) | data;
-		g->ppu->dispcnt.bgMode = data & 3;
+		g->ppu->dispcnt.bgMode = data & 7;
 		g->ppu->dispcnt.framSelect = (data>>4) & 1;
 		g->ppu->dispcnt.hblankInterval = (data>>5) & 1;
 		g->ppu->dispcnt.obj_Vram_Mapping = (data>>6) & 1;
@@ -731,17 +731,18 @@ void ioWrite8(uint32_t address, uint8_t data, GBA* g){
 		break;
 
 		/* BG OFFSETS */
-	case 0x010:g->ppu->bg[0].bgscroll.x = data; break; // BG0HOFS
-	case 0x012:g->ppu->bg[0].bgscroll.y = data; break; // BG0VOFS
-	case 0x014:g->ppu->bg[1].bgscroll.x = data; break; // BG1HOFS
-	case 0x016:g->ppu->bg[1].bgscroll.y = data; break; // BG1VOFS
-	case 0x018:g->ppu->bg[2].bgscroll.x = data; break; // BG2HOFS
-	case 0x01A:g->ppu->bg[2].bgscroll.y = data; break; // BG2VOFS
-	case 0x01C:g->ppu->bg[3].bgscroll.x = data; break; // BG3HOFS
-	case 0x01E:g->ppu->bg[3].bgscroll.y = data; break; // BG3VOFS
-		break;
+	case 0x010: case 0x011: case 0x012: case 0x013:
+    case 0x014: case 0x015: case 0x016: case 0x017:
+    case 0x018: case 0x019: case 0x01A: case 0x01B:
+    case 0x01C: case 0x01D: case 0x01E: case 0x01F: {
+        auto& scroll = g->ppu->bg[(off - 0x10) / 4].bgscroll;
+        auto& value = (off & 2) ? scroll.y : scroll.x;
+        value = (off & 1) ? (value & 255) | ((data & 1) << 8)
+                          : (value & 256) | data;
+        break;
+    }
 
-		/* BG AFFINE */
+    /* BG AFFINE */
 	case 0x020:g->ppu->BG2PA = (g->ppu->BG2PA & 0xFF00) | data; break; // BG2PA
 	case 0x021:g->ppu->BG2PA = (g->ppu->BG2PA & 0xFF) | (data << 8); break;
 	case 0x022:g->ppu->BG2PB = (g->ppu->BG2PB & 0xFF00) | data; break; // BG2PB
