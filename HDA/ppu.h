@@ -153,7 +153,8 @@ void pushBack(uint8_t index, GBA* g);
 void runPPUTest();
 // sArr must hold 128 sprites. Only the first returned count entries are valid.
 int gatherSpritesForScanline(Sprite* sArr, PPU* ppu, int y);
-constexpr uint16_t transparentOBJ = 0x8000; // Outside the 15-bit color range.
+constexpr uint16_t transparentPixel = 0x8000;
+constexpr uint16_t transparentOBJ = transparentPixel; // Outside the 15-bit color range.
 uint16_t getSpritePixel(PPU* ppu, const Sprite& s, int x, int y);
 void drawTestScanline(PPU* p, int y);
 void renderMode0Test(PPU* p, int y);

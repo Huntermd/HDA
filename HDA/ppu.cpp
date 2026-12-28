@@ -245,24 +245,75 @@ uint16_t getSpritePixel(PPU* ppu, const Sprite& s, int x, int y) {
     return (ppu->paletteRam[addr] | (ppu->paletteRam[addr + 1] << 8)) & 0x7fff;
 }
 
-struct SpriteLine {
-    Sprite sprites[128];
-    int count;
+static uint16_t readColor(const uint8_t* bytes) {
+    return (bytes[0] | (bytes[1] << 8)) & 0x7fff;
+}
 
-    SpriteLine(PPU* p, int y) {
-        count = (p->dispcnt.data & 0x1000) ? gatherSpritesForScanline(sprites, p, y) : 0;
+// Keep one row per enabled BG and per gathered OBJ until composition.
+// Bit 15 marks transparency, so an opaque black pixel is still visible.
+struct PixelRow {
+    uint16_t colors[240];
+    int priority;
+    int layer; // BLDCNT layer number: BG0..3, OBJ, backdrop
+    uint8_t objMode;
+};
+
+struct Scanline {
+    PixelRow backgrounds[4];
+    PixelRow objects[128];
+    int bgCount = 0;
+    int objCount = 0;
+    uint16_t backdrop;
+
+    explicit Scanline(const PPU* p) : backdrop(readColor(p->paletteRam)) {}
+
+    PixelRow& addBackground(const PPU* p, int bg) {
+        auto& row = backgrounds[bgCount++];
+        row.layer = bg;
+        row.priority = p->bg[bg].bgxcnt.data & 3;
+        row.objMode = 0;
+        return row;
     }
 
-    uint16_t compose(PPU* p, int x, int y, uint16_t bgColor, int bgPriority) const {
-        if (p->dispcnt.data & 0x80) return 0x7fff;
-        // Resolve OBJ overlap in OAM order before comparing with the background.
-        for (int i = 0; i < count; ++i) {
-            const Sprite& s = sprites[i];
-            if (s.objMode >= 2) continue; // OBJ window and prohibited mode
-            const uint16_t color = getSpritePixel(p, s, x, y);
-            if (color != transparentOBJ) return s.priority <= bgPriority ? color : bgColor;
+    void gatherObjects(PPU* p, int y) {
+        if (!(p->dispcnt.data & 0x1000)) return;
+        Sprite sprites[128];
+        objCount = gatherSpritesForScanline(sprites, p, y);
+        for (int i = 0; i < objCount; ++i) {
+            const auto& sprite = sprites[i];
+            auto& row = objects[i];
+            row.layer = 4;
+            row.priority = sprite.priority;
+            row.objMode = sprite.objMode;
+            for (int x = 0; x < 240; ++x)
+                row.colors[x] = getSpritePixel(p, sprite, x, y);
         }
-        return bgColor;
+    }
+
+    uint16_t compose(int x) const {
+        const PixelRow* top = nullptr;
+        for (int i = 0; i < bgCount; ++i) {
+            const auto& bg = backgrounds[i];
+            if (bg.colors[x] == transparentPixel) continue;
+            if (!top || bg.priority < top->priority ||
+                (bg.priority == top->priority && bg.layer < top->layer))
+                top = &bg;
+        }
+        // OBJ overlap is resolved in OAM order. OBJ wins ties against BG.
+        for (int i = 0; i < objCount; ++i) {
+            const auto& obj = objects[i];
+            if (obj.objMode >= 2 || obj.colors[x] == transparentPixel) continue;
+            if (!top || obj.priority <= top->priority) top = &obj;
+            break;
+        }
+        return top ? top->colors[x] : backdrop;
+    }
+
+    void finish(PPU* p, int y) {
+        gatherObjects(p, y);
+        const bool blank = p->dispcnt.data & 0x80;
+        for (int x = 0; x < 240; ++x)
+            p->framebuffer[y * 240 + x] = blank ? 0x7fff : compose(x);
     }
 };
 
@@ -273,7 +324,12 @@ static void renderBitmapTest(PPU* p, int y, int mode) {
     const int height = mode == 5 ? 128 : 160;
     const uint16_t control = p->dispcnt.data;
     const bool bg2Enabled = (control & (1 << 10)) != 0;
-    const SpriteLine objects(p, y);
+    Scanline line(p);
+    if (!bg2Enabled) {
+        line.finish(p, y);
+        return;
+    }
+    auto& bg = line.addBackground(p, 2);
     // Only modes 4 and 5 have a second framebuffer page.
     const int page = (mode != 3 && (control & (1 << 4))) ? 0xA000 : 0;
 
@@ -284,22 +340,17 @@ static void renderBitmapTest(PPU* p, int y, int mode) {
     const int du = affineStep(p->BG2PA);
     const int dv = affineStep(p->BG2PC);
     for (int x = 0; x < 240; ++x, u += du, v += dv) {
-        const uint8_t* color = p->paletteRam;
-        int priority = 4; // Backdrop
-        if (bg2Enabled && u >= 0 && u < width * 256 && v >= 0 && v < height * 256) {
-            const int index = (v >> 8) * width + (u >> 8);
-            priority = p->bg[2].bgxcnt.data & 3;
-            if (mode == 4) {
-                const int paletteIndex = p->vram[page + index];
-                if (!paletteIndex) priority = 4;
-                color = p->paletteRam + 2 * paletteIndex;
-            } else {
-                color = p->vram + page + 2 * index;
-            }
+        bg.colors[x] = transparentPixel;
+        if (u < 0 || u >= width * 256 || v < 0 || v >= height * 256) continue;
+        const int index = (v >> 8) * width + (u >> 8);
+        if (mode == 4) {
+            const int paletteIndex = p->vram[page + index];
+            if (paletteIndex) bg.colors[x] = readColor(p->paletteRam + 2 * paletteIndex);
+        } else {
+            bg.colors[x] = readColor(p->vram + page + 2 * index);
         }
-        const uint16_t bgColor = (color[0] | (color[1] << 8)) & 0x7fff;
-        p->framebuffer[y * 240 + x] = objects.compose(p, x, y, bgColor, priority);
     }
+    line.finish(p, y);
 }
 
 void renderMode3Test(PPU* p, int y) {
@@ -363,27 +414,19 @@ static int affineTilePixel(const PPU* p, int bg, int x, int y) {
 static void renderTiledTest(PPU* p, int y, int mode) {
     if (y < 0 || y >= 160) return;
     const int control = p->dispcnt.data;
-    const SpriteLine objects(p, y);
+    Scanline line(p);
     const int first = mode == 2 ? 2 : 0;
     const int end = mode == 1 ? 3 : 4;
-    for (int x = 0; x < 240; ++x) {
-        int color = 0;
-        int best = 4;
-        // Lower BG number wins ties. Transparent pixels leave lower layers visible.
-        for (int bg = first; bg < end; ++bg) {
-            if (!(control & (0x100 << bg))) continue;
-            const int priority = p->bg[bg].bgxcnt.data & 3;
-            if (priority >= best) continue;
+    for (int bg = first; bg < end; ++bg) {
+        if (!(control & (0x100 << bg))) continue;
+        auto& row = line.addBackground(p, bg);
+        for (int x = 0; x < 240; ++x) {
             const int index = (mode != 0 && bg >= 2)
                 ? affineTilePixel(p, bg, x, y) : textPixel(p, bg, x, y);
-            if (index) {
-                color = index * 2;
-                best = priority;
-            }
+            row.colors[x] = index ? readColor(p->paletteRam + index * 2) : transparentPixel;
         }
-        const uint16_t bgColor = (p->paletteRam[color] | (p->paletteRam[color + 1] << 8)) & 0x7fff;
-        p->framebuffer[y * 240 + x] = objects.compose(p, x, y, bgColor, best);
     }
+    line.finish(p, y);
 }
 
 void renderMode0Test(PPU* p, int y) { renderTiledTest(p, y, 0); }
