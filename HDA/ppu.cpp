@@ -18,7 +18,7 @@ void renderMode0(struct GBA* g);
 void resetScanline(struct GBA* g);
 bool inWindow(uint16_t winH, uint16_t winV, int x, int y);
 uint8_t getWindowMask(int x, int y);
-ObjPixel getObjPixel(int x, int y, int objIndex);
+
 
 
 bool initPPU(PPU *p){
@@ -91,6 +91,7 @@ void runPPUTest() {
     gbaS.generateData();
     const GBAOutput& gbaOutput = gbaS.getData();
     std::memcpy(ppu.paletteRam, gbaOutput.paletteRam, sizeof gbaOutput.paletteRam);
+    std::memcpy(ppu.oam, gbaOutput.oam, sizeof gbaOutput.oam);
     std::memcpy(ppu.vram, gbaOutput.vram, sizeof gbaOutput.vram);
 
     // Use the emulator's register decoder to update both raw and decoded fields.
@@ -176,6 +177,7 @@ int gatherSpritesForScanline(Sprite* sArr, PPU* ppu, int y) {
         if (!size.h) continue;
 
         Sprite sprite{};
+        sprite.objMode = (attr0 >> 10) & 3;
         sprite.affine = affine;
         sprite.doubleSize = affine && (attr0 & 0x200);
         sprite.width = size.w;
@@ -207,6 +209,63 @@ int gatherSpritesForScanline(Sprite* sArr, PPU* ppu, int y) {
     return count;
 }
 
+uint16_t getSpritePixel(PPU* ppu, const Sprite& s, int x, int y) {
+    int px = (x - s.x) & 511;
+    int py = (y - s.y) & 255;
+    if (px >= s.displayWidth() || py >= s.displayHeight()) return transparentOBJ;
+
+    if (s.affine) {
+        const int dx = px - s.displayWidth() / 2;
+        const int dy = py - s.displayHeight() / 2;
+        px = ((s.pa * dx + s.pb * dy) >> 8) + s.width / 2;
+        py = ((s.pc * dx + s.pd * dy) >> 8) + s.height / 2;
+        if (px < 0 || py < 0 || px >= s.width || py >= s.height) return transparentOBJ;
+    } else {
+        if (s.hflip) px = s.width - 1 - px;
+        if (s.vflip) py = s.height - 1 - py;
+    }
+
+    const int control = ppu->dispcnt.data;
+    const bool linear = control & 0x40;
+    const int mode = control & 7;
+    // Tile numbers count 32-byte units, including for 64-byte 8bpp tiles.
+    const int step = s.is256color ? 2 : 1;
+    const int stride = linear ? (s.width / 8) * step : 32;
+    const int base = (s.is256color && !linear) ? s.baseTile & ~1 : s.baseTile;
+    const int tile = (base + (py / 8) * stride + (px / 8) * step) & 1023;
+    const int pixel = (py & 7) * 8 + (px & 7);
+    const int offset = (tile * 32 + (s.is256color ? pixel : pixel / 2)) & 0x7fff;
+    if (mode >= 3 && mode <= 5 && offset < 0x4000) return transparentOBJ;
+
+    const int byte = ppu->vram[0x10000 + offset];
+    const int index = s.is256color ? byte : (byte >> (4 * (px & 1))) & 15;
+    if (!index) return transparentOBJ;
+    const int bank = s.is256color ? 0 : s.paletteN;
+    const int addr = 0x200 + 2 * (bank * 16 + index);
+    return (ppu->paletteRam[addr] | (ppu->paletteRam[addr + 1] << 8)) & 0x7fff;
+}
+
+struct SpriteLine {
+    Sprite sprites[128];
+    int count;
+
+    SpriteLine(PPU* p, int y) {
+        count = (p->dispcnt.data & 0x1000) ? gatherSpritesForScanline(sprites, p, y) : 0;
+    }
+
+    uint16_t compose(PPU* p, int x, int y, uint16_t bgColor, int bgPriority) const {
+        if (p->dispcnt.data & 0x80) return 0x7fff;
+        // Resolve OBJ overlap in OAM order before comparing with the background.
+        for (int i = 0; i < count; ++i) {
+            const Sprite& s = sprites[i];
+            if (s.objMode >= 2) continue; // OBJ window and prohibited mode
+            const uint16_t color = getSpritePixel(p, s, x, y);
+            if (color != transparentOBJ) return s.priority <= bgPriority ? color : bgColor;
+        }
+        return bgColor;
+    }
+};
+
 static void renderBitmapTest(PPU* p, int y, int mode) {
     if (y < 0 || y >= 160) return;
 
@@ -214,7 +273,7 @@ static void renderBitmapTest(PPU* p, int y, int mode) {
     const int height = mode == 5 ? 128 : 160;
     const uint16_t control = p->dispcnt.data;
     const bool bg2Enabled = (control & (1 << 10)) != 0;
-    const bool forcedBlank = (control & (1 << 7)) != 0;
+    const SpriteLine objects(p, y);
     // Only modes 4 and 5 have a second framebuffer page.
     const int page = (mode != 3 && (control & (1 << 4))) ? 0xA000 : 0;
 
@@ -225,16 +284,21 @@ static void renderBitmapTest(PPU* p, int y, int mode) {
     const int du = affineStep(p->BG2PA);
     const int dv = affineStep(p->BG2PC);
     for (int x = 0; x < 240; ++x, u += du, v += dv) {
-        const uint8_t* color = p->paletteRam; // Backdrop outside BG2.
+        const uint8_t* color = p->paletteRam;
+        int priority = 4; // Backdrop
         if (bg2Enabled && u >= 0 && u < width * 256 && v >= 0 && v < height * 256) {
             const int index = (v >> 8) * width + (u >> 8);
-            if (mode == 4)
-                color = p->paletteRam + 2 * p->vram[page + index];
-            else
+            priority = p->bg[2].bgxcnt.data & 3;
+            if (mode == 4) {
+                const int paletteIndex = p->vram[page + index];
+                if (!paletteIndex) priority = 4;
+                color = p->paletteRam + 2 * paletteIndex;
+            } else {
                 color = p->vram + page + 2 * index;
+            }
         }
-        p->framebuffer[y * 240 + x] = forcedBlank ? 0x7FFF
-            : (color[0] | (color[1] << 8)) & 0x7FFF;
+        const uint16_t bgColor = (color[0] | (color[1] << 8)) & 0x7fff;
+        p->framebuffer[y * 240 + x] = objects.compose(p, x, y, bgColor, priority);
     }
 }
 
@@ -299,6 +363,7 @@ static int affineTilePixel(const PPU* p, int bg, int x, int y) {
 static void renderTiledTest(PPU* p, int y, int mode) {
     if (y < 0 || y >= 160) return;
     const int control = p->dispcnt.data;
+    const SpriteLine objects(p, y);
     const int first = mode == 2 ? 2 : 0;
     const int end = mode == 1 ? 3 : 4;
     for (int x = 0; x < 240; ++x) {
@@ -316,8 +381,8 @@ static void renderTiledTest(PPU* p, int y, int mode) {
                 best = priority;
             }
         }
-        p->framebuffer[y * 240 + x] = (control & 0x80) ? 0x7fff :
-            (p->paletteRam[color] | (p->paletteRam[color + 1] << 8)) & 0x7fff;
+        const uint16_t bgColor = (p->paletteRam[color] | (p->paletteRam[color + 1] << 8)) & 0x7fff;
+        p->framebuffer[y * 240 + x] = objects.compose(p, x, y, bgColor, best);
     }
 }
 
@@ -438,9 +503,4 @@ uint8_t getWindowMask(int x, int y) {
     
 
     return 0 & 0x3F;             // Outside window
-}
-
-ObjPixel getObjPixel(int x, int y, int objIndex) {
-   
-    return { true, 0, 0, 0 };
 }

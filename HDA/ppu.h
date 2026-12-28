@@ -82,6 +82,7 @@ struct Sprite {
     bool hflip, vflip, is256color;
     bool hasSprite = false;
     int priority;
+    uint8_t objMode = 0;
     bool affine = false;
     bool doubleSize = false;
     uint8_t affineIndex = 0;
@@ -152,6 +153,8 @@ void pushBack(uint8_t index, GBA* g);
 void runPPUTest();
 // sArr must hold 128 sprites. Only the first returned count entries are valid.
 int gatherSpritesForScanline(Sprite* sArr, PPU* ppu, int y);
+constexpr uint16_t transparentOBJ = 0x8000; // Outside the 15-bit color range.
+uint16_t getSpritePixel(PPU* ppu, const Sprite& s, int x, int y);
 void drawTestScanline(PPU* p, int y);
 void renderMode0Test(PPU* p, int y);
 void renderMode1Test(PPU* p, int y);
