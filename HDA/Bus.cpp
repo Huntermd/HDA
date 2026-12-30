@@ -1,6 +1,8 @@
 #include "Bus.h"
 #include "HDA.h"
 #include "fstream"
+#include "../NRTB/NoRomBinary.h"
+#include <cstring>
 
 
 
@@ -405,6 +407,98 @@ void InstructionCycle(GBA* g, int cycles){
 	for (int i = 0; i < cycles; i++){
 		dmaRun(g, i);
 	}
+}
+
+
+bool loadNRTB(GBA* g, const char* f)
+{
+	if (!g || !g->arm || !g->bus || !f)
+		return false;
+
+	try {
+		const auto binary = nrtb::Binary::read(f);
+		if (binary.system != nrtb::System::GBA || !binary.cpus.front().enabled) {
+			std::cerr << "Expected a GBA test with an enabled ARM7TDMI\n";
+			return false;
+		}
+
+		const auto& cpu = binary.cpus.front();
+		switch (cpu.cpsr & 0x1F) {
+		case 0x10: case 0x11: case 0x12: case 0x13:
+		case 0x17: case 0x1B: case 0x1F:
+			break;
+		default:
+			std::cerr << "Invalid ARM7TDMI CPU mode\n";
+			return false;
+		}
+
+		// Check every destination before changing RAM or CPU state.
+		const auto destination = [g](const nrtb::MemoryMapping& m) -> uint8_t* {
+			if (m.start_address >= 0x02000000 && m.end_address <= 0x02040000 && g->bus->wram)
+				return g->bus->wram + (m.start_address - 0x02000000);
+			if (m.start_address >= 0x03000000 && m.end_address <= 0x03008000 && g->arm->wram)
+				return g->arm->wram + (m.start_address - 0x03000000);
+			return nullptr;
+		};
+		const auto entryType = (cpu.cpsr & 0x20) ? nrtb::InstructionSize::Thumb
+												: nrtb::InstructionSize::Arm;
+		bool hasEntry = false;
+		for (const auto& m : binary.mappings) {
+			if (!destination(m)) {
+				std::cerr << "NRTB mapping outside allocated EWRAM or IWRAM\n";
+				return false;
+			}
+			if (m.start_address <= cpu.entry_point && cpu.entry_point < m.end_address)
+				hasEntry = m.instruction_size == entryType;
+		}
+		if (!hasEntry) {
+			std::cerr << "NRTB entry point requires a matching ARM or Thumb mapping\n";
+			return false;
+		}
+
+		// Direct copies avoid charging emulated bus cycles during setup.
+		for (const auto& m : binary.mappings) {
+			std::memcpy(destination(m), binary.payload.data() + m.payload_offset,
+						m.end_address - m.start_address);
+		}
+
+		loadCPSR(cpu.cpsr, g); // Select the register bank before writing SP.
+		g->arm->writeRegister(cpu.stack_pointer, SP);
+		g->arm->writeRegister(cpu.entry_point, PC);
+		g->arm->pipe = {};
+		g->arm->refill = false;
+		g->arm->workedJump = false;
+		g->arm->instructionCount = 0;
+		g->nrtbEnabled = true;
+		return true;
+	}
+	catch (const std::exception& e) {
+		std::cerr << "Failed to load NRTB: " << e.what() << '\n';
+		return false;
+	}
+}
+
+void readNRTBHeader(const char* f){
+
+	std::ifstream file(f, std::ios::binary | std::ios::ate);
+
+	if (!file.is_open()) {
+		std::cerr << "File failed to open" << "\n";
+		//return false;
+	}
+	size_t nrtbSize = file.tellg();
+	std::cout << (int)(nrtbSize) << "\n";
+	file.seekg(0);
+	char headerName[5] = {};
+	file.read(headerName, 4);
+	std::cout << headerName << "\n";
+	uint32_t formatVersion = 0;
+	file.read(reinterpret_cast<char*>(&formatVersion), 4);
+	std::cout << (int)formatVersion << "\n";
+	uint32_t targetSystem = 0;
+	file.read(reinterpret_cast<char*>(&targetSystem), 4);
+	std::cout << (int)targetSystem << "\n";
+	file.close();
 }
 
 uint8_t ioRead8(uint32_t address, GBA* g){

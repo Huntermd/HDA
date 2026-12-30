@@ -11,8 +11,9 @@ using namespace std;
 
 #ifndef HDA_TEST_BUILD
 int main(){
-	return runPPUTest() ? 0 : 1;
-
+	//return runPPUTest() ? 0 : 1;
+	//readNRTBHeader();
+	
 	GBA* gba = new GBA();
 	gba->fileName = HDA_SOURCE_DIR "/armwrestler.gba";
 	gba->arm = new ARM7TDMI();
@@ -32,10 +33,14 @@ int main(){
 		delete gba;
 		return 1; 
 	}
-	while (true){
+	loadNRTB(gba, HDA_SOURCE_DIR "/NRTB/01_arm_start.nrtb");
+	while (gba->isRunning){
 		runCycle(gba);
 
 	}
+	if (gba->nrtbEnabled) {
+		printNRTBOutput(gba->arm);
+}
 	//runCycle(gba);
 	//runNCycles(20, gba);
 	//runBios(gba);
@@ -65,6 +70,7 @@ bool initState(GBA *gba){
 	if (!initCpu(gba))return false;
 	if (!initBus(gba->bus,gba->fileName))return false;
 	if (!initPPU(gba->ppu))return false;
+	gba->isRunning = true;
 	return true;
 }
 

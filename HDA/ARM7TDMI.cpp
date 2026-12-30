@@ -482,6 +482,13 @@ uint16_t thumbDecoder(uint16_t o){
     return 0xFFFF;
 }
 
+void printNRTBOutput(ARM7TDMI* a){
+    std::cout << "Test executed: " << int(a->cpuRegisters.Register[8]) << std::endl;
+    std::cout << "Test passed: " << int(a->cpuRegisters.Register[9]) << std::endl;
+    std::cout << "Test failed: " << int(a->cpuRegisters.Register[10]) << std::endl;
+    std::cout << "Test failedId: " << int(a->cpuRegisters.Register[11]) << std::endl;
+}
+
 
 bool conditionField(uint32_t b,GBA* g){
     uint8_t cond = (b >> 28) & 0xF; // bits 31–28
@@ -2633,6 +2640,10 @@ uint8_t readRegister8(uint8_t r, GBA* g) {
 }
 
 void writeRegister32(uint8_t r, uint32_t data, GBA* g) {
+    if (r == 12 && (data == 2 || data == 3)) {
+        g->isRunning = false;
+        std::cout << "End of test: " << int(data) << std::endl;
+    }
     if (r == 15) {
         writePC(g, data);
         return;
@@ -2703,6 +2714,10 @@ void writeRegister32(uint8_t r, uint32_t data, GBA* g) {
 
 }
 void writeRegister16(uint8_t r, uint16_t data, GBA* g) {
+    if (r == 12 && (data == 2 || data == 3)) {
+        g->isRunning = false;
+        std::cout << "End of test: " << int(data) << std::endl;
+    }
     if (r == 15) {
         writePC(g, data);
         return;
@@ -2772,6 +2787,10 @@ void writeRegister16(uint8_t r, uint16_t data, GBA* g) {
     }
 }
 void writeRegister8(uint8_t r, uint8_t data, GBA* g) {
+    if (r == 12 && (data == 2 || data == 3)) {
+        g->isRunning = false;
+        std::cout << "End of test: " << int(data) << std::endl;
+    }
     if (r == 15) {
         writePC(g, data);
         return;

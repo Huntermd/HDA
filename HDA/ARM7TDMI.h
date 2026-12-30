@@ -92,6 +92,7 @@ void runCycle(GBA* g);
 void runNCycles(int n, GBA* g);
 void runFrame(GBA* g);
 bool initCpu(GBA* g);
+void loadCPSR(uint32_t value, GBA* g);
 void runBios(GBA* g);
 
 
@@ -129,6 +130,7 @@ struct ARM7TDMI {
 bool freeCpu(ARM7TDMI* a);
 uint8_t decodeArm(uint32_t o);
 uint16_t thumbDecoder(uint16_t o);
+void printNRTBOutput(ARM7TDMI* a);
 
 #endif
 

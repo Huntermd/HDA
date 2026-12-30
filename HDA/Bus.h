@@ -73,4 +73,6 @@ uint32_t busRead32(uint32_t address, GBA* g);
 void unitTestIo(GBA* g);
 void requestIRQ(GBA* g, uint16_t irqNumber);
 void InstructionCycle(GBA* g, int cycles);
+bool loadNRTB(GBA* g, const char* f);
+void readNRTBHeader(const char* f);
 #endif // !BUS_H

@@ -53,6 +53,8 @@ struct DMA {
 	DMA dma[4];
 	videoVariables video;
 	const char* fileName;
+	bool nrtbEnabled = false;
+	bool isRunning = false;
 
 };
  

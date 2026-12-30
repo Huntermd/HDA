@@ -13,7 +13,7 @@ set(HDX_BUILD_DEV OFF CACHE BOOL "" FORCE)
 add_subdirectory(external/hdx)
 
 
-add_executable (HDA "HDA/PPUTest.cpp" "HDA/HDA.cpp" "HDA/HDA.h" "HDA/ARM7TDMI.cpp" "HDA/ARM7TDMI.h" "HDA/Bus.cpp" "HDA/Bus.h" "HDA/json.hpp" "HDA/encoder.h" "HDA/encoder.cpp" "HDA/ppu.h" "HDA/ppu.cpp")
+add_executable (HDA "HDA/PPUTest.cpp" "HDA/HDA.cpp" "HDA/HDA.h" "HDA/ARM7TDMI.cpp" "HDA/ARM7TDMI.h" "HDA/Bus.cpp" "HDA/Bus.h" "HDA/json.hpp" "HDA/encoder.h" "HDA/encoder.cpp" "HDA/ppu.h" "HDA/ppu.cpp" "NRTB/NoRomBinary.cpp" "NRTB/NoRomBinary.h")
 
 target_link_libraries(HDA PRIVATE HDX::HDX)
 
