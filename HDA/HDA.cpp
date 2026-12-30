@@ -33,7 +33,7 @@ int main(){
 		delete gba;
 		return 1; 
 	}
-	loadNRTB(gba, HDA_SOURCE_DIR "/NRTB/01_arm_start.nrtb");
+	loadNRTB(gba, HDA_SOURCE_DIR "/NRTB/07_mapped_data.nrtb");
 	while (gba->isRunning){
 		runCycle(gba);
 

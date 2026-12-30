@@ -7,6 +7,7 @@
 #include "Bus.h"
 
 
+static constexpr uint8_t LR = 14;
 const uint16_t opcodeMaskes[7] = { 0xFF00 , 0xF800, 0xF000,0xF600,0xE000,0xF200,0xFC00 };
 //Forward declaration
 void loadCPSR(uint32_t value, GBA* g);
@@ -352,6 +353,9 @@ void writeSPSR(uint32_t data, uint8_t r,GBA* g){
 }
 void pipelineTick(GBA* g){
     //Update mode
+    if (g->arm->cpuRegisters.Register[PC] == 0x0300006C) {
+        int ehy = 0;
+    }
     if (g->arm->pipe.size > 1) {
         //execute instruction at 0
         Instructions d = g->arm->pipe.data[0];
@@ -476,6 +480,7 @@ uint16_t thumbDecoder(uint16_t o){
     if ((o & 0xF200) == 0x5200) return 0x5200;
     if ((o & 0xF800) == 0x4800) return 0x4800;
     if ((o & 0xFC00) == 0x4400) return 0x4400;
+    if ((o & 0xFC00) == 0x4000) return 0x4000;
     if ((o & 0xE000) == 0x2000) return 0x2000;
     if ((o & 0xF800) == 0x1800) return 0x1800;
     if ((o & 0xE000) == 0) return 0;
@@ -526,243 +531,33 @@ void Multiply(uint32_t o,GBA* g){
     
     uint8_t m = (o & 15);
     
-    uint8_t x = (o >> 5) & 1;
-    uint8_t y = (o >> 6) & 1;
-    //if (!runComparaison(S, Destination, n, s, m))return;
-    switch (op){
-    case 0: {
-        //MUl
-       
-        MUL(S, Destination, n, s, m,g);
-        break;
+    if (op == 0) return MUL(S, Destination, n, s, m, g);
+    if (op == 1) return MLA(S, Destination, n, s, m, g);
+    if (op < 4 || op > 7) return;
+
+    // Long multiplies use RdHi:RdLo as a single 64-bit accumulator.
+    uint32_t rm = readRegister32(m, g);
+    uint32_t rs = readRegister32(s, g);
+    if (op == 4) {
+        int cycles = calcM(rs, false) + 1;
+        g->bus->totalCycles += cycles;
+        g->bus->lastCpuCycles += cycles;
     }
-    case 1: {
-        //MLA
-      
-        MLA(S, Destination, n, s, m,g);
-        break;
+    uint64_t result = (op & 2)
+        ? uint64_t(int64_t(int32_t(rm)) * int32_t(rs))
+        : uint64_t(rm) * rs;
+    if (op & 1) {
+        result += (uint64_t(readRegister32(Destination, g)) << 32) | readRegister32(n, g);
     }
-    case 2: {
-        //UMAAL
-        uint64_t results = (uint64_t)readRegister32(m,g) * (uint64_t)readRegister32(s,g)+ (uint64_t)readRegister32(Destination,g)+ (uint64_t)readRegister32(n,g);
-        uint32_t lo = (uint32_t)(results & 0xFFFFFFFF);
-        uint32_t hi = (uint32_t)((results >> 32) & 0xFFFFFFFF);
-
-     
-
-        // ARM encoding gives you RdLo and RdHi separately
-        writeRegister32(n, lo,g);
-        writeRegister32(Destination, hi,g);
-        break;
+    if (S) {
+        g->arm->cpsr.N = result >> 63;
+        g->arm->cpsr.Z = result == 0;
+        g->arm->cpsr.C = 0;
     }
-   
-    case 4: {
-        //UMLAL
-        g->bus->totalCycles += (calcM(readRegister32(s, g), false) + 1);
-        g->bus->lastCpuCycles += (calcM(readRegister32(s, g), false) + 1);
-        uint64_t results = (uint64_t)readRegister32(m,g) * (uint64_t)readRegister32(s,g);
-        uint32_t lo = (uint32_t)(results & 0xFFFFFFFF);
-        uint32_t hi = (uint32_t)((results >> 32) & 0xFFFFFFFF);
-
-        if (S) {
-            g->arm->cpsr.Z = (results == 0);
-            g->arm->cpsr.N = (results >> 63) & 1;  // top bit of 64-bit result
-            g->arm->cpsr.C = 0;
-        }
-
-        // ARM encoding gives you RdLo and RdHi separately
-        writeRegister32(n, lo, g);
-        writeRegister32(Destination, hi, g);
-       
-        break;
-    }
-    case 5: {
-        uint32_t high = readRegister32(Destination,g);
-        uint32_t low = readRegister32(n,g);
-        uint64_t HiLow = uint64_t(high) << 32 | (uint64_t)low;
-        uint64_t results = (uint64_t)readRegister32(m,g) * (uint64_t)readRegister32(s,g) + HiLow;
-        uint32_t lo = (uint32_t)(results & 0xFFFFFFFF);
-        uint32_t hi = (uint32_t)((results >> 32) & 0xFFFFFFFF);
-
-        if (S) {
-            g->arm->cpsr.Z = (results == 0);
-            g->arm->cpsr.N = (results >> 63) & 1;  // top bit of 64-bit result
-            g->arm->cpsr.C = 0;
-        }
-
-        // ARM encoding gives you RdLo and RdHi separately
-        writeRegister32(n, lo, g);
-        writeRegister32(Destination, hi, g);
-        /**/
-        break;
-    }
-    case 6: {
-        int64_t results = (int64_t)(int32_t)readRegister32(m,g) * (int64_t)(int32_t)readRegister32(s,g);
-        uint32_t lo = (uint32_t)(results & 0xFFFFFFFF);
-        uint32_t hi = (uint32_t)((results >> 32) & 0xFFFFFFFF);
-
-        if (S) {
-            g->arm->cpsr.Z = (results == 0);
-            g->arm->cpsr.N = (results >> 63) & 1;  // top bit of 64-bit result
-            g->arm->cpsr.C = 0;
-        }
-
-        // ARM encoding gives you RdLo and RdHi separately
-        writeRegister32(n, lo, g);
-        writeRegister32(Destination, hi, g);
-        /*
-         
-        */
-        break;
-    }
-    case 7: {
-        int32_t high = (int32_t)readRegister32(Destination,g);
-        int32_t low = (int32_t)readRegister32(n,g);
-        int64_t HiLow = int64_t(high) << 32 | (int64_t)low;
-        int64_t results = (int64_t)(int32_t)readRegister32(m,g) * (int64_t)(int32_t)readRegister32(s,g) + HiLow;
-        uint32_t lo = (uint32_t)(results & 0xFFFFFFFF);
-        uint32_t hi = (uint32_t)((results >> 32) & 0xFFFFFFFF);
-
-        if (S) {
-            g->arm->cpsr.Z = (results == 0);
-            g->arm->cpsr.N = (results >> 63) & 1;  // top bit of 64-bit result
-            g->arm->cpsr.C = 0;
-        }
-
-        // ARM encoding gives you RdLo and RdHi separately
-        writeRegister32(n, lo, g);
-        writeRegister32(Destination, hi, g);
-        /*
-        
-        */
-        break;
-    }
-    case 8: {
-        int32_t op1 = (int32_t)readRegister32(m,g);
-        int32_t op2 = (int32_t)readRegister32(s,g);
-        int32_t op3 = (int32_t)readRegister32(n,g);
-        //y is s and x is m , 0 for lower 16 and 1 for upper
-        if (y) {
-            op2 &= 0xFFFF0000;
-        }
-        else {
-            op2 &= 0xFFFF;
-        }
-        if (x) {
-            op1 &= 0xFFFF0000;
-        }
-        else {
-            op1 &= 0xFFFF;
-        }
-
-
-        // if (n == 15)op3 += 4;
-         //if (m == 15)op1 += 4;
-         //if (s == 15)op2 += 4;
-        int32_t data = op1 * op2 + op3;
-
-
-       
-        
-        writeRegister32(Destination, (uint32_t)data, g);
-        /*
-        */
-        break;
-       
-    }
-    case 9: {
-        int32_t op1 = (int32_t)readRegister32(m,g);
-        int32_t op2 = (int32_t)readRegister32(s,g);
-        int32_t op3;
-        if (n == 0) {
-            op3 = 0;
-        }
-        else {
-            int32_t op3 = (int32_t)readRegister32(n,g);
-        }
-        //y is s and x is m , 0 for lower 16 and 1 for upper
-        if (y) {
-            op2 &= 0xFFFF0000;
-        }
-        else {
-            op2 &= 0xFFFF;
-        }
-
-
-
-        // if (n == 15)op3 += 4;
-         //if (m == 15)op1 += 4;
-         //if (s == 15)op2 += 4;
-        int32_t data = (op1 * op2) / 0x10000 + op3;
-
-        writeRegister32(Destination, (uint32_t)data, g);
-        break;
-    }
-    case 0xA: {
-        int32_t op1 = (int32_t)readRegister32(m,g);
-        int32_t op2 = (int32_t)readRegister32(s,g);
-
-        int32_t high = (int32_t)readRegister32(Destination,g);
-        int32_t low = (int32_t)readRegister32(n,g);
-        int64_t HiLow = int64_t(high) << 32 | (int64_t)low;
-
-        if (y) {
-            op2 &= 0xFFFF0000;
-        }
-        else {
-            op2 &= 0xFFFF;
-        }
-        if (x) {
-            op1 &= 0xFFFF0000;
-        }
-        else {
-            op1 &= 0xFFFF;
-        }
-        int64_t results = HiLow +op1*op2;
-        uint32_t lo = (uint32_t)(results & 0xFFFFFFFF);
-        uint32_t hi = (uint32_t)((results >> 32) & 0xFFFFFFFF);
-
-        
-
-        // ARM encoding gives you RdLo and RdHi separately
-        writeRegister32(n, lo, g);
-        writeRegister32(Destination, hi, g);
-
-        break;
-    }
-    case 0xB: {
-        int32_t op1 = (int32_t)readRegister32(m,g);
-        int32_t op2 = (int32_t)readRegister32(s,g);
-        
-        //y is s and x is m , 0 for lower 16 and 1 for upper
-        if (y) {
-            op2 &= 0xFFFF0000;
-        }
-        else {
-            op2 &= 0xFFFF;
-        }
-        if (x) {
-            op1 &= 0xFFFF0000;
-        }
-        else {
-            op1 &= 0xFFFF;
-        }
-
-
-        // if (n == 15)op3 += 4;
-         //if (m == 15)op1 += 4;
-         //if (s == 15)op2 += 4;
-        int32_t data = op1 * op2;
-
-
-        writeRegister32(Destination, (uint32_t)data, g);
-        break;
-    }
-    default:
-        break;
-    }
-
+    writeRegister32(n, uint32_t(result), g);
+    writeRegister32(Destination, uint32_t(result >> 32), g);
 }
+
 void MUL(uint8_t S, uint8_t D, uint8_t n, uint8_t s, uint8_t m,GBA* g){
     
     uint32_t op1 = readRegister32(m,g);
@@ -793,6 +588,7 @@ void MLA(uint8_t S, uint8_t D, uint8_t n, uint8_t s, uint8_t m,GBA* g){
     //if (s == 15)op2 += 4;
     uint32_t data = op1 * op2 + op3;
     if (S) {
+        g->arm->cpsr.C = 0;
         g->arm->cpsr.Z = (data == 0);
         g->arm->cpsr.N = (data >> 31) & 1;
         //cpsr.C = 0;
@@ -936,37 +732,13 @@ bool isBBL(uint32_t o){
     uint32_t masked = o & formatMask;
     return masked == branchFormat || masked == BLFormat;
 }
-void bbl(uint32_t o,GBA*g){
-    uint8_t op = (o >> 24) & 0x1;
-    int32_t imm24 = o & 0x00FFFFFF;             // 24-bit signed immediate
-
-    // Sign extend
-    if (imm24 & 0x00800000) {
-        imm24 |= 0xFF000000;
-    }
-
-    int32_t offset = imm24 << 2;
-    if (!conditionField(o,g))return;
-    uint32_t pc = readRegister32(PC,g);
-    switch (op){
-    case 0: {
-        uint32_t pcResult = pc + offset;
-        writeRegister32(PC, pcResult,g);
-        //flush the Pipeline
-       
-        break;
-    }
-    case 1: {
-        uint32_t pcResult = pc + offset;
-        writeRegister32(14, pc-4,g);
-        writeRegister32(PC, pcResult,g);
-        
-        break;
-    }
-    default:
-        break;
-    }
-
+void bbl(uint32_t o, GBA* g) {
+    if (!conditionField(o, g)) return;
+    uint32_t pc = readRegister32(PC, g);
+    uint32_t offset = (o & 0x00FFFFFFu) << 2;
+    if (offset & 0x02000000u) offset |= 0xFC000000u;
+    if (o & (1u << 24)) writeRegister32(LR, pc - 4, g);
+    writePC(g, pc + offset);
 }
 bool isBBE(uint32_t o){
     const uint32_t formatMask = 0x12FFF10;
@@ -974,21 +746,34 @@ bool isBBE(uint32_t o){
     uint32_t masked = o & BBEFormat;
     return masked == formatMask;
 }
-void bbe(uint32_t o,GBA* g){
-    if (!conditionField(o,g))return;
-    uint8_t op = (o >> 4) & 3;
-    uint8_t n = o & 15;
-    uint32_t Rn = readRegister32(n,g);
-    writeRegister32(PC, Rn,g);
-    g->arm->cpsr.T = (Rn & 1);
+static void branchExchange(uint32_t target, GBA* g) {
+    g->arm->cpsr.T = target & 1;
+    writePC(g, target);
+}
 
+void bbe(uint32_t o, GBA* g) {
+    if (conditionField(o, g)) branchExchange(readRegister32(o & 15, g), g);
 }
 bool isBlockTransfer(uint32_t o){
     const uint32_t formatMask = 0xE000000;
     uint32_t masked = o & formatMask;
     return masked == 0x8000000;
 }
-void blockTransfer(uint32_t o,GBA* g){
+static inline uint32_t readUserRegister32(uint8_t r, GBA* g) {
+    if (r == PC) return readRegister32(r, g);
+    return g->arm->cpuRegisters.Register[r];
+}
+
+static inline void writeUserRegister32(uint8_t r, uint32_t data, GBA* g) {
+    if (r == PC) {
+        writeRegister32(r, data, g);
+        return;
+    }
+    g->arm->cpuRegisters.Register[r] = data;
+}
+
+void blockTransfer(uint32_t o, GBA* g) {
+    if (!conditionField(o, g))return;
     bool P = (o >> 24) & 1;
     bool U = (o >> 23) & 1;
     bool S = (o >> 22) & 1;
@@ -996,64 +781,70 @@ void blockTransfer(uint32_t o,GBA* g){
     bool L = (o >> 20) & 1;
 
     uint8_t Rn = (o >> 16) & 0xF;
-    uint16_t regCount = o & 0xFFFF;
+    uint16_t regList = o & 0xFFFF;
+    bool userBankTransfer = S && (!L || (regList & (1 << PC)) == 0);
+    uint32_t regCount = 0;
+    for (int r = 0; r < 16; r++) {
+        if (regList & (1 << r)) {
+            regCount++;
+        }
+    }
 
-    uint32_t base = readRegister32(Rn,g);
-    ;  // how many regs to transfer
+    uint32_t base = readRegister32(Rn, g);
 
-    // Starting address depends on P/U
     uint32_t startAddr;
     if (U) {
-        // increment
         startAddr = P ? (base + 4) : base;
     }
     else {
-        // decrement
-        startAddr = P ? (base - 4 * regCount) : (base - 4 * regCount + 4);
+        startAddr = P ? (base -  4 * regCount) : (base -  4 * regCount + 4);
     }
 
     uint32_t addr = startAddr;
-
+    bool writeBack = W && !(L && (regList & (1u << Rn)));
+    uint32_t finalBase = U ? base + 4 * regCount : base - 4 * regCount;
     for (int r = 0; r < 16; r++) {
-        if (regCount & (1 << r)) {
+        if (regList & (1 << r)) {
             if (!L) {
-                // Store
-                write32(addr, readRegister32(r,g),g);
+                uint32_t val = userBankTransfer ? readUserRegister32(r, g) : readRegister32(r, g);
+                write32(addr, r == PC ? val + 4 : val, g);
             }
             else {
-                // Load
-                uint32_t val = read32(addr,g);
+                uint32_t val = read32(addr, g);
                 if (r == 15) {
+                    // Write back to the original bank before restoring CPSR.
+                    if (writeBack) writeRegister32(Rn, finalBase, g);
                     if (S) {
-                        // LDM with S and PC  restore CPSR from SPSR
-                        uint32_t temp = readSPSR(0,g);
-                        loadCPSR(temp,g);
+                        loadCPSR(readSPSR(0, g), g);
                     }
-                  writeRegister32(PC,val,g);  // load into PC
+                    writeRegister32(PC, val, g);
+                    return;
                 }
                 else {
-                    writeRegister32(r, val,g);
+                    if (userBankTransfer) writeUserRegister32(r, val, g);
+                    else writeRegister32(r, val, g);
                 }
             }
             addr += 4;
         }
     }
 
-    if (W) {
-        // Update base register
-        if (U) base += regCount * 4;
-        else   base -= regCount * 4;
-        writeRegister32(Rn, base,g);
-    }
+    if (writeBack) writeRegister32(Rn, finalBase, g);
 }
-void swe(uint32_t o,GBA* g){
-    if (!conditionField(o,g))return;
-    uint32_t pc = readRegister32(PC,g) - 4;
-    uint32_t packedCpsr = packCPSR(g);
-    updateModeCpsr(1, 0, 0, 1, 1,g);
-    writeRegister32(14, pc,g);
-    writeSPSR(packedCpsr, 1, g);
-    writeRegister8(PC, 0x08,g);
+
+static void softwareInterrupt(GBA* g) {
+    uint32_t next = readRegister32(PC, g) - (g->arm->cpsr.T ? 2 : 4);
+    uint32_t saved = packCPSR(g);
+    updateModeCpsr(1, 0, 0, 1, 1, g);
+    writeRegister32(LR, next, g);
+    writeSPSR(saved, 0, g);
+    g->arm->cpsr.T = 0;
+    g->arm->cpsr.I = 1;
+    writePC(g, 0x08);
+}
+
+void swe(uint32_t o, GBA* g) {
+    if (conditionField(o, g)) softwareInterrupt(g);
 }
 bool isUndifed(uint32_t o){
     const uint32_t undefinedFormat = 0x6000010;
@@ -1066,358 +857,386 @@ void undefied(uint32_t o){
 bool isSingleDTransfer(uint32_t o){
     return (o& 0xC000000) == 0x4000000;
 }
-void singleDTransfer(uint32_t o,GBA* g){
+void singleDTransfer(uint32_t o, GBA* g) {
+    if (!conditionField(o, g))
+        return;
     bool I = (o >> 25) & 1;
-    bool P = (o>> 24) & 1;
-    bool U = (o>> 23) & 1;
-    bool B = (o>> 22) & 1;
-    bool W = (o>> 21) & 1;
-    bool L = (o>> 20) & 1;
+    bool P = (o >> 24) & 1;
+    bool U = (o >> 23) & 1;
+    bool B = (o >> 22) & 1;
+    bool W = (o >> 21) & 1;
+    bool L = (o >> 20) & 1;
 
-    uint8_t Rn = (o>> 16) & 0xF;
-    uint8_t Rd = (o>> 12) & 0xF;
+    uint8_t Rn = (o >> 16) & 0xF;
+    uint8_t Rd = (o >> 12) & 0xF;
 
     uint32_t offset;
     if (!I) {
-        offset = o& 0xFFF; // 12-bit immediate
+        offset = o & 0xFFF; // 12 bit immediate
     }
     else {
-        // register offset with optional shift
-        uint8_t shiftType = (o>> 5) & 3;
-        uint8_t shiftAmount = (o>> 7) & 0x1F;
-        uint8_t Rm = o& 0xF;
-        uint32_t value = readRegister32(Rm,g);
+        uint8_t shiftType = (o >> 5) & 3;
+        uint8_t shiftAmount = (o >> 7) & 0x1F;
+        uint8_t Rm = o & 0xF;
+        uint32_t value = readRegister32(Rm, g);
         switch (shiftType) {
         case 0: offset = value << shiftAmount; break;   // LSL
-        case 1: offset = value >> shiftAmount; break;   // LSR
-        case 2: offset = (int32_t)value >> shiftAmount; break; // ASR
-        case 3: offset = ror(value, shiftAmount); break; // ROR
+        case 1: offset = (shiftAmount == 0) ? 0 : (value >> shiftAmount); break;   // LSR
+        case 2: offset = (shiftAmount == 0) ? ((value & 0x80000000) ? 0xFFFFFFFF : 0) : static_cast<uint32_t>(static_cast<int32_t>(value) >> shiftAmount); break; // ASR
+        case 3: offset = (shiftAmount == 0) ? ((g->arm->cpsr.C << 31) | (value >> 1)) : ror(value, shiftAmount); break; // ROR
         }
     }
 
-    uint32_t base = readRegister32(Rn,g);
+    uint32_t base = readRegister32(Rn, g);
     uint32_t address;
 
     if (P) {
-        // pre-index
-        address = U ? (base + offset) : (base - offset);
-        if (W) writeRegister32(Rn, address,g);
+        address = U ? (base + offset) : (base -  offset);
+        if (W) writeRegister32(Rn, address, g);
     }
     else {
-        // post-index
         address = base;
-        uint32_t newBase = U ? (base + offset) : (base - offset);
-        writeRegister32(Rn, newBase,g); // writeback always
+        uint32_t newBase = U ? (base + offset) : (base  - offset);
+        writeRegister32(Rn, newBase, g); // writeback always
     }
 
     if (L) {
-        // LDR
         if (B) {
-            uint8_t data = read8(address,g);
-            writeRegister8(Rd, data,g);
+
+            uint8_t data = read8(address, g);
+            writeRegister32(Rd, static_cast<uint32_t>(data), g);
         }
         else {
+
             uint32_t data = read32(address, g);
-            writeRegister32(Rd, data,g);
+            writeRegister32(Rd, data, g);
         }
     }
     else {
-        // STR
         if (B) {
-            write8(address, readRegister8(Rd,g),g);
+            write8(address, readRegister8(Rd, g), g);
         }
         else {
-            write32(address, readRegister32(Rd,g),g);
+            uint32_t storeValue = readRegister32(Rd, g);
+            if (Rd == PC) {
+                storeValue += 4u;
+            }
+            write32(address, storeValue, g);
         }
     }
 }
-void armALU(uint32_t o,GBA* g){
-    if (!conditionField(o, g))return;
+struct ArmShifterResult {
+    uint32_t value;
+    uint8_t carry;
+};
+
+static inline void armSetNZ(GBA* g, uint32_t result) {
+    g->arm->cpsr.N = (result >> 31) & 1;
+    g->arm->cpsr.Z = (result == 0);
+}
+
+static inline void armSetAddFlags(GBA* g, uint32_t lhs, uint32_t rhs, uint32_t result) {
+    armSetNZ(g, result);
+    g->arm->cpsr.C = result < lhs;
+    g->arm->cpsr.V = ((~(lhs ^ rhs) & (lhs ^ result)) >> 31) & 1;
+}
+
+static inline void armSetSubFlags(GBA* g, uint32_t lhs, uint32_t rhs, uint32_t result) {
+    armSetNZ(g, result);
+    g->arm->cpsr.C = lhs >= rhs;
+    g->arm->cpsr.V = (((lhs ^ rhs) & (lhs ^ result)) >> 31) & 1;
+}
+
+static inline ArmShifterResult armDecodeOperand2(uint32_t o, GBA* g) {
+    ArmShifterResult out;
+    out.value = 0;
+    out.carry = g->arm->cpsr.C;
+
     uint8_t I = (o >> 25) & 1;
+    if (I) {
+        uint8_t rotate = ((o >> 8) & 0xF) * 2;
+        uint32_t imm8 = o & 0xFF;
+        out.value = ror(imm8, rotate);
+        if (rotate != 0) {
+            out.carry = (out.value >> 31) & 1;
+        }
+        return out;
+    }
+
+    uint8_t Rm = o & 0xF;
+    uint32_t value = readRegister32(Rm, g);
+    uint8_t R = (o >> 4) & 1;
+    uint8_t shiftType = (o >> 5) & 3;
+
+    if (R == 0) {
+        uint8_t shiftAmount = (o >> 7) & 0x1F;
+        switch (shiftType) {
+        case 0:
+            out.value = value << shiftAmount;
+            if (shiftAmount != 0) out.carry = (value >> (32 - shiftAmount)) & 1;
+            break;
+        case 1:
+            if (shiftAmount == 0) {
+                out.value = 0;
+                out.carry = (value >> 31) & 1;
+            }
+            else {
+                out.value = value >> shiftAmount;
+                out.carry = (value >> (shiftAmount - 1)) & 1;
+            }
+            break;
+        case 2:
+            if (shiftAmount == 0) {
+                out.value = (value & 0x80000000) ? 0xFFFFFFFF : 0;
+                out.carry = (value >> 31) & 1;
+            }
+            else {
+                out.value = static_cast<uint32_t>(static_cast<int32_t>(value) >> shiftAmount);
+                out.carry = (value >> (shiftAmount - 1)) & 1;
+            }
+            break;
+        case 3:
+            if (shiftAmount == 0) {
+                out.value = (g->arm->cpsr.C << 31) | (value >> 1);
+                out.carry = value & 1;
+            }
+            else {
+                out.value = ror(value, shiftAmount);
+                out.carry = (out.value >> 31) & 1;
+            }
+            break;
+        }
+        return out;
+    }
+
+    uint8_t Rs = (o >> 8) & 0xF;
+    uint32_t shiftAmount = readRegister8(Rs, g);
+    switch (shiftType) {
+    case 0:
+        if (shiftAmount == 0) out.value = value;
+        else if (shiftAmount < 32) {
+            out.value = value << shiftAmount;
+            out.carry = (value >> (32 - shiftAmount)) & 1;
+        }
+        else if (shiftAmount == 32) {
+            out.value = 0;
+            out.carry = value & 1;
+        }
+        else {
+            out.value = 0;
+            out.carry = 0;
+        }
+        break;
+    case 1:
+        if (shiftAmount == 0) out.value = value;
+        else if (shiftAmount < 32) {
+            out.value = value >> shiftAmount;
+            out.carry = (value >> (shiftAmount - 1)) & 1;
+        }
+        else if (shiftAmount == 32) {
+            out.value = 0;
+            out.carry = (value >> 31) & 1;
+        }
+        else {
+            out.value = 0;
+            out.carry = 0;
+        }
+        break;
+    case 2:
+        if (shiftAmount == 0) out.value = value;
+        else if (shiftAmount < 32) {
+            out.value = static_cast<uint32_t>(static_cast<int32_t>(value) >> shiftAmount);
+            out.carry = (value >> (shiftAmount - 1)) & 1;
+        }
+        else {
+            out.value = (value & 0x80000000) ? 0xFFFFFFFF : 0;
+            out.carry = (value >> 31) & 1;
+        }
+        break;
+    case 3:
+        if (shiftAmount == 0) {
+            out.value = value;
+        }
+        else {
+            uint8_t amount = shiftAmount & 31;
+            if (amount == 0) {
+                out.value = value;
+                out.carry = (value >> 31) & 1;
+            }
+            else {
+                out.value = ror(value, amount);
+                out.carry = (out.value >> 31) & 1;
+            }
+        }
+        break;
+    }
+    return out;
+}
+
+static inline void armWriteDataResult(uint8_t d, uint32_t result, uint8_t S, GBA* g) {
+    if (S && d == PC) {
+        uint32_t temp = readSPSR(0, g);
+        loadCPSR(temp, g);
+    }
+    writeRegister32(d, result, g);
+}
+
+void armALU(uint32_t o, GBA* g) {
+    if (!conditionField(o, g))return;
     uint8_t op = (o >> 21) & 15;
     uint8_t S = (o >> 20) & 1;
     uint8_t n = (o >> 16) & 15;
     uint8_t d = (o >> 12) & 15;
-    uint32_t originalValue = readRegister32(n,g);
-    uint32_t Op3 = 0;
-    uint32_t Operand2 = 0;
-    uint8_t carry_out = g->arm->cpsr.C;  // default carry if unchanged
-
-    if (I == 0) {
-        // Register form
-        uint8_t Rm = o & 0xF;
-        uint32_t value = readRegister32(Rm,g);
-
-        uint8_t R = (o >> 4) & 1;
-        uint8_t shiftType = (o >> 5) & 3;
-
-        if (R == 0) {
-            // Shift by immediate
-            uint8_t shiftAmount = (o >> 7) & 0x1F;
-
-            switch (shiftType) {
-            case 0: // LSL
-                if (shiftAmount == 0) {
-                    Operand2 = value;
-                }
-                else {
-                    Operand2 = value << shiftAmount;
-                    g->arm->cpsr.C = (value >> (32 - shiftAmount)) & 1;
-                }
-                break;
-            case 1: // LSR
-                if (shiftAmount == 0) shiftAmount = 32;
-                Operand2 = value >> shiftAmount;
-                g->arm->cpsr.C = (value >> (shiftAmount - 1)) & 1;
-                break;
-            case 2: // ASR
-                if (shiftAmount == 0) shiftAmount = 32;
-                Operand2 = (int32_t)value >> shiftAmount;
-                g->arm->cpsr.C = (value >> (shiftAmount - 1)) & 1;
-                break;
-            case 3: // ROR / RRX
-                if (shiftAmount == 0) {
-                    // RRX (rotate right through carry)
-                    Operand2 = (g->arm->cpsr.C << 31) | (value >> 1);
-                    g->arm->cpsr.C = value & 1;
-                }
-                else {
-                    Operand2 = (value >> shiftAmount) | (value << (32 - shiftAmount));
-                    g->arm->cpsr.C = (value >> (shiftAmount - 1)) & 1;
-                }
-                break;
-            }
-        }
-        else {
-            // Shift by register
-            g->bus->totalCycles++;
-            g->bus->lastCpuCycles++;
-            uint8_t Rs = (o >> 8) & 0xF;
-            uint32_t shiftAmount = readRegister8(Rs,g);
-
-            switch (shiftType) {
-            case 0: // LSL
-                if (shiftAmount == 0) Operand2 = value;
-                else if (shiftAmount < 32) {
-                    Operand2 = value << shiftAmount;
-                    g->arm->cpsr.C = (value >> (32 - shiftAmount)) & 1;
-                }
-                else if (shiftAmount == 32) {
-                    Operand2 = 0;
-                    g->arm->cpsr.C = value & 1;
-                }
-                else {
-                    Operand2 = 0;
-                    g->arm->cpsr.C = 0;
-                }
-                break;
-            case 1: // LSR
-                if (shiftAmount == 0) Operand2 = value;
-                else if (shiftAmount < 32) {
-                    Operand2 = value >> shiftAmount;
-                    g->arm->cpsr.C = (value >> (shiftAmount - 1)) & 1;
-                }
-                else if (shiftAmount == 32) {
-                    Operand2 = 0;
-                    g->arm->cpsr.C = (value >> 31) & 1;
-                }
-                else {
-                    Operand2 = 0;
-                    g->arm->cpsr.C = 0;
-                }
-                break;
-            case 2: // ASR
-                if (shiftAmount == 0) Operand2 = value;
-                else if (shiftAmount < 32) {
-                    Operand2 = (int32_t)value >> shiftAmount;
-                    g->arm->cpsr.C = (value >> (shiftAmount - 1)) & 1;
-                }
-                else {
-                    Operand2 = (value & 0x80000000) ? 0xFFFFFFFF : 0;
-                    g->arm->cpsr.C = (value >> 31) & 1;
-                }
-                break;
-            case 3: // ROR
-                shiftAmount &= 31;
-                if (shiftAmount == 0) Operand2 = value;
-                else {
-                    Operand2 = (value >> shiftAmount) | (value << (32 - shiftAmount));
-                    g->arm->cpsr.C = (value >> (shiftAmount - 1)) & 1;
-                }
-                break;
-            }
-        }
-    }
-    else {
-        // Immediate form: rotate right 2*imm4
-        uint8_t rotate = ((o >> 8) & 0xF) * 2;
-        uint32_t imm8 = o & 0xFF;
-        imm8 = (imm8 >> rotate) | (imm8 << (32 - rotate));
-        Operand2 = imm8;
-        if (rotate != 0) g->arm->cpsr.C = (Operand2 >> 31) & 1;
-    }
+    uint32_t originalValue = readRegister32(n, g);
+    uint8_t carryBefore = g->arm->cpsr.C;
+    ArmShifterResult shifter = armDecodeOperand2(o, g);
+    uint32_t Operand2 = shifter.value;
     switch (op) {
     case 0: {
         uint32_t results = originalValue & Operand2;
-        if (S){
-            g->arm->cpsr.N = (results >> 31) & 1;
-            g->arm->cpsr.Z = (results == 0);
+        if (S) {
+            armSetNZ(g, results);
+            g->arm->cpsr.C = shifter.carry;
 
         }
-        writeRegister32(d, results,g);
+        armWriteDataResult(d, results, S, g);
         break;
     }
     case 1: {
         uint32_t results = originalValue ^ Operand2;
-        if(S){
-            g->arm->cpsr.N = (results >> 31) & 1;
-            g->arm->cpsr.Z = (results == 0);
+        if (S) {
+            armSetNZ(g, results);
+            g->arm->cpsr.C = shifter.carry;
         }
-        
+        armWriteDataResult(d, results, S, g);
         break;
     }
     case 2: {
-        
-        uint32_t result = originalValue - Operand2;
-        
+
+        uint32_t result = originalValue -  Operand2;
+
         if (S) {
-            g->arm->cpsr.N = (result >> 31) & 1;
-            g->arm->cpsr.C = (originalValue >= Operand2 );
-            g->arm->cpsr.Z = (result == 0);
-            
+            armSetSubFlags(g, originalValue, Operand2, result);
+
         }
-        writeRegister32(d, result, g);
+        armWriteDataResult(d, result, S, g);
         break;
     }
     case 3: {
-        uint32_t result = Operand2 - originalValue;
+        uint32_t result = Operand2 -  originalValue;
 
-        if (S){
-            g->arm->cpsr.N = (Operand2 >> 31) & 1;
-            g->arm->cpsr.C = (Operand2 >= originalValue);
-            g->arm->cpsr.Z = (result == 0);
+        if (S) {
+            armSetSubFlags(g, Operand2, originalValue, result);
         }
-        writeRegister32(d, result, g);
+        armWriteDataResult(d, result, S, g);
         break;
     }
     case 4: {
         uint32_t result = originalValue + Operand2;
 
-        if (S)
-        {
-            g->arm->cpsr.N = (originalValue >> 31) & 1;
-            g->arm->cpsr.C = (result < originalValue);
-            g->arm->cpsr.Z = (result == 0);
+        if (S){
+            armSetAddFlags(g, originalValue, Operand2, result);
         }
-        writeRegister32(d, result, g);
+        armWriteDataResult(d, result, S, g);
         break;
     }
     case 5: {
-        uint64_t wide = (uint64_t)originalValue + (uint64_t)Operand2 + (uint64_t)g->arm->cpsr.C;
-        uint32_t results = originalValue + Operand2 + g->arm->cpsr.C;
-        if(S){
-           g->arm->cpsr.Z = (results == 0);
-           g->arm->cpsr.C = (wide >> 32)& 1;
-           g->arm->cpsr.V = ((int32_t)results < (int32_t)originalValue);
-           g->arm->cpsr.N = (results >> 31) & 1;
+        uint64_t wide = (uint64_t)originalValue + (uint64_t)Operand2 + (uint64_t)carryBefore;
+        uint32_t results = originalValue + Operand2 + carryBefore;
+        if (S) {
+            armSetNZ(g, results);
+            g->arm->cpsr.C = (wide >> 32) & 1;
+            g->arm->cpsr.V = ((~(originalValue ^ Operand2) & (originalValue ^ results)) >> 31) & 1;
         }
-        writeRegister32(d, results, g);
+        armWriteDataResult(d, results, S, g);
         break;
     }
     case 6: {
-        
-        uint8_t carryBefore = g->arm->cpsr.C;
-       
-        uint32_t results = originalValue - Operand2 + g->arm->cpsr.C - 1;
-        if (S)
-        {
-            g->arm->cpsr.N = (results >> 31) & 1;
-            g->arm->cpsr.Z = (results == 0);
-            g->arm->cpsr.C = (originalValue >= (uint64_t)Operand2 + carryBefore);
-            g->arm->cpsr.V = ((int32_t)results > (int32_t)originalValue);
+
+        uint32_t borrow = carryBefore ? 0 : 1;
+        uint32_t rhs = Operand2 + borrow;
+        uint32_t results = originalValue - rhs;
+        if (S){
+            armSetNZ(g, results);
+            g->arm->cpsr.C = static_cast<uint64_t>(originalValue) >= static_cast<uint64_t>(Operand2) + borrow;
+            g->arm->cpsr.V = (((originalValue ^ Operand2) & (originalValue ^ results)) >> 31) & 1;
         }
-        writeRegister32(d, results, g);
+        armWriteDataResult(d, results, S, g);
         break;
     }
     case 7: {
-        uint8_t carryBefore = g->arm->cpsr.C;
-        uint32_t results = Operand2 - originalValue + g->arm->cpsr.C -1;
-        if(S){
-            g->arm->cpsr.Z = (results == 0);
-            g->arm->cpsr.C = (Operand2 >= (uint64_t)originalValue + carryBefore);
-            g->arm->cpsr.V = ((int32_t)results > (int32_t)Operand2);
-            g->arm->cpsr.N = (results >> 31) & 1;
+        uint32_t borrow = carryBefore ? 0 : 1;
+        uint32_t rhs = originalValue + borrow;
+        uint32_t results = Operand2 - rhs;
+        if (S) {
+            armSetNZ(g, results);
+            g->arm->cpsr.C = static_cast<uint64_t>(Operand2) >= static_cast<uint64_t>(originalValue) + borrow;
+            g->arm->cpsr.V = (((Operand2 ^ originalValue) & (Operand2 ^ results)) >> 31) & 1;
         }
-        writeRegister32(d, results, g);
+        armWriteDataResult(d, results, S, g);
         break;
     }
     case 8: {
         uint32_t results = originalValue & Operand2;
-        g->arm->cpsr.N = (results >> 31) & 1;
-        g->arm->cpsr.Z = (results == 0);
+        armSetNZ(g, results);
+        g->arm->cpsr.C = shifter.carry;
         break;
     }
     case 9: {
         uint32_t results = originalValue ^ Operand2;
-        g->arm->cpsr.N = (results >> 31) & 1;
-        g->arm->cpsr.Z = (results == 0);
+        armSetNZ(g, results);
+        g->arm->cpsr.C = shifter.carry;
 
         break;
     }
     case 0xA: {
-        uint32_t results = originalValue - Operand2;
-        g->arm->cpsr.Z = (results == 0);
-        g->arm->cpsr.C = (originalValue >= Operand2);
-        g->arm->cpsr.V = ((int32_t)results > (int32_t)originalValue);
-        g->arm->cpsr.N = (results >> 31) & 1;
+        uint32_t results = originalValue  - Operand2;
+        armSetSubFlags(g, originalValue, Operand2, results);
         break;
     }
     case 0xB: {
         uint32_t results = originalValue + Operand2;
-        g->arm->cpsr.Z = (results == 0);
-        g->arm->cpsr.C = (Operand2 < originalValue);
-        g->arm->cpsr.V = ((int32_t)results < (int32_t)originalValue);
-        g->arm->cpsr.N = (results >> 31) & 1;
+        armSetAddFlags(g, originalValue, Operand2, results);
         break;
     }
     case 0xC: {
         uint32_t results = originalValue | Operand2;
         if (S) {
-            g->arm->cpsr.N = (results >> 31) & 1;
-            g->arm->cpsr.Z = (results == 0);
-       }
-        writeRegister32(d, results, g);
+            armSetNZ(g, results);
+            g->arm->cpsr.C = shifter.carry;
+        }
+        armWriteDataResult(d, results, S, g);
         break;
     }
     case 0xD: {
-        
+
         if (S)
         {
-            g->arm->cpsr.N = (Operand2 >> 31) & 1;
-            g->arm->cpsr.Z = (Operand2 == 0);
+            armSetNZ(g, Operand2);
+            g->arm->cpsr.C = shifter.carry;
         }
-        
-        writeRegister32(d, Operand2, g);
+
+        armWriteDataResult(d, Operand2, S, g);
         break;
     }
     case 0xE: {
         uint32_t results = originalValue & ~Operand2;
-        if(S){
-           
-             g->arm->cpsr.N = (results >> 31) & 1;
-             g->arm->cpsr.Z = (results == 0);
+        if (S) {
+
+            armSetNZ(g, results);
+            g->arm->cpsr.C = shifter.carry;
         }
-        writeRegister32(d, results, g);
+        armWriteDataResult(d, results, S, g);
         break;
     }
     case 0xF: {
         uint32_t results = ~Operand2;
         if (S)
         {
-             g->arm->cpsr.N = (results >> 31) & 1;
-             g->arm->cpsr.Z = (results == 0);
+            armSetNZ(g, results);
+            g->arm->cpsr.C = shifter.carry;
         }
-        writeRegister32(d, results, g);
+        armWriteDataResult(d, results, S, g);
         break;
     }
     default:
@@ -1425,18 +1244,18 @@ void armALU(uint32_t o,GBA* g){
     }
 
 }
-void pcrTransfer(uint32_t o,GBA* g){
-    if (!conditionField(o,g))return;
+void pcrTransfer(uint32_t o, GBA* g) {
+    if (!conditionField(o, g))return;
     uint8_t I = (o >> 25) & 1;
     uint8_t psr = (o >> 22) & 1;
     uint8_t op = (o >> 21) & 1;
-    switch (op){
+    switch (op) {
     case 0: {
         uint8_t d = (o >> 12) & 15;
         if (psr) {
             if (g->arm->cpuRegisters.cMode == USER || g->arm->cpuRegisters.cMode == SYSTEM)return;
-            uint32_t data = readSPSR(8,g);
-            writeRegister32(d, data,g);
+            uint32_t data = readSPSR(8, g);
+            writeRegister32(d, data, g);
         }
         else {
             uint32_t data = packCPSR(g);
@@ -1450,48 +1269,39 @@ void pcrTransfer(uint32_t o,GBA* g){
         uint8_t x = (o >> 17) & 1;
         uint8_t c = (o >> 16) & 1;
         uint32_t nn;
-      
+
         if (I) {
             uint32_t imm = o & 0xFF;
-            uint8_t shiftAmount= (o >> 8) & 15;
+            uint8_t shiftAmount = (o >> 8) & 15;
             shiftAmount *= 2;
-            nn = (imm >> shiftAmount) | (imm << (32 - shiftAmount));
-            
+            nn = ror(imm, shiftAmount);
+
         }
         else {
             uint8_t temp = o & 15;
-            nn = readRegister32(temp,g);
+            nn = readRegister32(temp, g);
         }
-        if (f) {
-            g->arm->cpsr.N = (nn >> 31) & 1;
-            g->arm->cpsr.Z = (nn >> 30) & 1;
-            g->arm->cpsr.C = (nn >> 29) & 1;
-            g->arm->cpsr.V = (nn >> 28) & 1;
+        uint32_t mask = 0;
+        if (c) mask |= 0x000000FF;
+        if (x) mask |= 0x0000FF00;
+        if (s) mask |= 0x00FF0000;
+        if (f) mask |= 0xFF000000;
+
+        if (psr) {
+            if (g->arm->cpuRegisters.cMode == USER || g->arm->cpuRegisters.cMode == SYSTEM)return;
+            uint32_t data = readSPSR(8, g);
+            data = (data & ~mask) | (nn & mask);
+            writeSPSR(data, 8, g);
         }
-        if (c) {
-            // Can't change control bits in USER mode
-            if (g->arm->cpuRegisters.cMode == USER) return;
-
-            uint32_t val = nn;  // nn is the rotated immediate
-
-            g->arm->cpsr.I = (val >> 7) & 1;
-            g->arm->cpsr.F = (val >> 6) & 1;
-
-            // T bit: switch between ARM and Thumb mode
-            g->arm->cpsr.T = (val >> 5) & 1;
-
-            // Mode bits
-            g->arm->cpsr.mode4 = (val >> 4) & 1;
-            g->arm->cpsr.mode3 = (val >> 3) & 1;
-            g->arm->cpsr.mode2 = (val >> 2) & 1;
-            g->arm->cpsr.mode1 = (val >> 1) & 1;
-            g->arm->cpsr.mode0 = val & 1;
-
-            // optionally: switch banked registers if mode changed
-            updateMode(g);
-            
+        else {
+            if (g->arm->cpuRegisters.cMode == USER) {
+                mask &= 0xFF000000;
+            }
+            uint32_t data = packCPSR(g);
+            data = (data & ~mask) | (nn & mask);
+            loadCPSR(data, g);
         }
-        
+
         break;
     }
     default:
@@ -1500,6 +1310,7 @@ void pcrTransfer(uint32_t o,GBA* g){
 }
 void halfTransfer(uint32_t instr,GBA* g)
 {
+    if (!conditionField(instr, g)) return;
     bool P = (instr >> 24) & 1;
     bool U = (instr >> 23) & 1;
     bool I = (instr >> 22) & 1;
@@ -1550,7 +1361,7 @@ void halfTransfer(uint32_t instr,GBA* g)
         switch (op) {
         case 0b01: { // LDRH
             uint16_t val = read16(address,g);
-            writeRegister16(Rd, val,g);
+            writeRegister32(Rd, val, g);
             break;
         }
         case 0b10: { // LDRSB
@@ -1569,113 +1380,138 @@ void halfTransfer(uint32_t instr,GBA* g)
         }
     }
 }
-void SWP(uint32_t instr,GBA* g){
+void SWP(uint32_t instr, GBA* g) {
+    if (!conditionField(instr, g))
+        return;
     uint8_t b = (instr >> 22) & 1;
     uint8_t n = (instr >> 16) & 0xF;
     uint8_t d = (instr >> 12) & 0xF;
     uint8_t m = instr & 0xF;
-    uint32_t rn = readRegister32(n,g);
-    writeRegister32(d, rn,g);
-    writeRegister32(n, readRegister32(m, g),g);
+    uint32_t address = readRegister32(n, g);
+    uint32_t rm = readRegister32(m, g);
+    if (b) {
+        uint8_t data = read8(address, g);
+        write8(address, static_cast<uint8_t>(rm), g);
+        writeRegister32(d, data, g);
+    }
+    else {
+        uint32_t data = read32(address, g);
+        write32(address, rm, g);
+        writeRegister32(d, data, g);
+    }
 }
-uint32_t ror(uint32_t shift, uint32_t amount){
-    return (shift >> amount) | (shift << (32 - amount));
-  
+inline uint32_t ror(uint32_t shift, uint32_t amount) {
+    amount &= 31;
+    if (amount == 0) return shift;
+    return (shift >> amount) | (shift << (32 -  amount));
+
 }
-void msr(uint16_t t,GBA* g){
+static inline int32_t thumbSignExtend(uint32_t value, int bits) {
+    uint32_t signBit = 1u << (bits - 1);
+    uint32_t mask = (1u << bits) - 1;
+    value &= mask;
+    return static_cast<int32_t>((value ^ signBit) - signBit);
+}
+void msr(uint16_t t, GBA* g) {
     uint8_t op = (t >> 11) & 3;
     uint8_t offset = (t >> 6) & 0x1f;
     uint8_t s = (t >> 3) & 7;
     uint8_t d = t & 7;
-    switch (op){
+    switch (op) {
     case 0: {
-        uint32_t data = readRegister32(s,g);
+        uint32_t data = readRegister32(s, g);
         uint32_t result = data << offset;
         if (offset != 0) {
-            g->arm->cpsr.C = (data << (offset - 1)) & 1;
-       }
-        g->arm->cpsr.N = (result>>31) & 1;
-        
-        g->arm->cpsr.Z = (result == 0);
-        writeRegister32(d, result,g);
-       
+            g->arm->cpsr.C = (data >> (32 - offset)) & 1;
+        }
+        armSetNZ(g, result);
+        writeRegister32(d, result, g);
+
         break;
     }
     case 1: {
-       // uint64_t result = cpuRegisters.Register[s] << offset;
-        uint32_t data = readRegister32(s,g);
-        if (offset == 0) offset = 32;
-        uint32_t result =data >> offset;
-        g->arm->cpsr.C = (data >> (offset - 1)) & 1;
-        g->arm->cpsr.N = (result >> 31) & 1;
-        g->arm->cpsr.Z = (result == 0);
+        uint32_t data = readRegister32(s, g);
+        uint32_t result;
+
+        if (offset == 0)
+        {
+            g->arm->cpsr.C = data >> 31;
+            result = 0;
+        }
+        else
+        {
+            g->arm->cpsr.C = (data >> (offset - 1)) & 1;
+            result = data >> offset;
+        }
+        armSetNZ(g, result);
         writeRegister32(d, result, g);
         break;
     }
     case 2: {
-        uint32_t value = readRegister32(s,g);
-        uint32_t signMask = value & 0x80000000;
-        if (offset == 0) offset = 32;
-        for (int i = 0; i < offset; i++) {
-            value = value >> 1;
-            if (signMask) value |= 0x80000000; 
+        uint32_t value = readRegister32(s, g);
+        uint32_t result;
+
+        if (offset == 0)
+        {
+            g->arm->cpsr.C = value >> 31;
+
+            if (value & 0x80000000)
+                result = 0xFFFFFFFF;
+            else
+                result = 0;
         }
-        g->arm->cpsr.N = (value >> 31)& 1;
-        g->arm->cpsr.Z = (value == 0);
-        g->arm->cpsr.C = (value >> (offset - 1)) & 1;
-        writeRegister32(d, value, g);
+        else
+        {
+            g->arm->cpsr.C = (value >> (offset - 1)) & 1;
+            result = (uint32_t)((int32_t)value >> offset);
+        }
+
+        armSetNZ(g, result);
+        writeRegister32(d, result, g);
         break;
     }
-   
+
     }
 
 }
-void addSub(uint16_t t,GBA* g){
+void addSub(uint16_t t, GBA* g) {
     uint8_t op = (t >> 9) & 3;
     uint8_t n = (t >> 6) & 7;
     uint8_t s = (t >> 3) & 7;
     uint8_t d = t & 7;
-    uint32_t originalValue = readRegister32(s,g);
+    uint32_t originalValue = readRegister32(s, g);
     switch (op)
     {
     case 0: {
-        //uint32_t originalValue = cpuRegisters.Register[s];
-        uint32_t results = originalValue + readRegister32(n,g);
-        g->arm->cpsr.Z = (results == 0);
-        g->arm->cpsr.C = (readRegister32(n,g) < originalValue);
-        g->arm->cpsr.V = ((int32_t)results < (int32_t)originalValue);
-        g->arm->cpsr.N = (results >> 31) & 1;
-        writeRegister32(d, results, g);
+        uint32_t lhs = originalValue;
+        uint32_t rhs = readRegister32(n, g);
+        uint32_t result = lhs + rhs;
+        armSetAddFlags(g, lhs, rhs, result);
+        writeRegister32(d, result, g);
         break;
     }
     case 1: {
-       // uint32_t originalValue = cpuRegisters.Register[s];
-        uint32_t results = originalValue - readRegister32(n,g);
-        g->arm->cpsr.Z = (results == 0);
-        g->arm->cpsr.C = (readRegister32(n,g) <= originalValue);
-        g->arm->cpsr.V = ((int32_t)results > (int32_t)originalValue);
-        g->arm->cpsr.N = (results >> 31) & 1;
+        uint32_t lhs = originalValue;
+        uint32_t rhs = readRegister32(n, g);
+        uint32_t results = lhs - rhs;
+        armSetSubFlags(g, lhs, rhs, results);
         writeRegister32(d, results, g);
         break;
     }
     case 2: {
-       // uint32_t originalValue = cpuRegisters.Register[s];
-        uint32_t results = originalValue + n;
-        g->arm->cpsr.Z = (results == 0);
-        g->arm->cpsr.C = (n < originalValue);
-        g->arm->cpsr.V = ((int32_t)results < (int32_t)originalValue);
-        g->arm->cpsr.N = (results >> 31) & 1;
+        uint32_t lhs = originalValue;
+        uint32_t rhs = n;
+        uint32_t results = lhs + rhs;
+        armSetAddFlags(g, lhs, rhs, results);
         writeRegister32(d, results, g);
-        
+
         break;
     }
     case 3: {
-        
-        uint32_t results = originalValue - n;
-        g->arm->cpsr.Z = (results == 0);
-        g->arm->cpsr.C = (n <= originalValue);
-        g->arm->cpsr.V = ((int32_t)results > (int32_t)originalValue);
-        g->arm->cpsr.N = (results >> 31) & 1;
+        uint32_t lhs = originalValue;
+        uint32_t rhs = n;
+        uint32_t results = lhs - rhs;
+        armSetSubFlags(g, lhs, rhs, results);
         writeRegister32(d, results, g);
         break;
     }
@@ -1684,46 +1520,35 @@ void addSub(uint16_t t,GBA* g){
     }
 
 }
-void mcasi(uint16_t t,GBA* g){
+void mcasi(uint16_t t, GBA* g) {
     uint8_t op = (t >> 11) & 3;
     uint8_t d = (t >> 8) & 7;
     uint8_t n = t & 0xFF;
-    uint32_t originalValue = readRegister32(d,g);
-    switch (op){
+    uint32_t originalValue = readRegister32(d, g);
+    switch (op) {
     case 0: {
-        g->arm->cpsr.Z = (n == 0);
-        g->arm->cpsr.N = (n >> 7) & 1;
-        writeRegister32(d, n,g);
-      
+        armSetNZ(g, n);
+        writeRegister32(d, n, g);
+
         break;
     }
     case 1: {
-        
-        uint32_t results = originalValue - n;
-        g->arm->cpsr.Z = (results == 0);
-        g->arm->cpsr.C = (n <= originalValue);
-        g->arm->cpsr.V = ((int32_t)results > (int32_t)originalValue);
-        g->arm->cpsr.N = (results >> 31) & 1;
+        uint32_t results = originalValue -  n;
+        armSetSubFlags(g, originalValue, n, results);
         break;
     }
     case 2: {
-        
-        uint32_t results =originalValue + n;
-        g->arm->cpsr.Z = (results == 0);
-        g->arm->cpsr.C = (readRegister32(n,g) < originalValue);
-        g->arm->cpsr.V = ((int32_t)results < (int32_t)originalValue);
-        g->arm->cpsr.N = (results >> 31) & 1;
+
+        uint32_t results = originalValue + n;
+        armSetAddFlags(g, originalValue, n, results);
         writeRegister32(d, results, g);
-       
+
         break;
     }
     case 3: {
-       
-        uint32_t results = originalValue - n;
-        g->arm->cpsr.Z = (results == 0);
-        g->arm->cpsr.C = (readRegister32(n,g) <= originalValue);
-        g->arm->cpsr.V = ((int32_t)results > (int32_t)originalValue);
-        g->arm->cpsr.N = (results >> 31) & 1;
+
+        uint32_t results = originalValue  - n;
+        armSetSubFlags(g, originalValue, n, results);
         writeRegister32(d, results, g);
         break;
     }
@@ -1731,154 +1556,174 @@ void mcasi(uint16_t t,GBA* g){
         break;
     }
 }
-void alu(uint16_t t,GBA* g){
-    uint8_t op = (t >> 6) &15;
+void alu(uint16_t t, GBA* g) {
+    uint8_t op = (t >> 6) & 15;
     uint8_t s = (t >> 3) & 7;
     uint8_t d = t & 7;
-    uint32_t originalValue = readRegister32(d,g);
-    switch (op){
+    uint32_t originalValue = readRegister32(d, g);
+    switch (op) {
     case 0: {
-        uint32_t results = originalValue & readRegister32(s,g);
+        uint32_t results = originalValue & readRegister32(s, g);
         g->arm->cpsr.N = (results >> 31) & 1;
         g->arm->cpsr.Z = (results == 0);
         writeRegister32(d, results, g);
         break;
     }
     case 1: {
-        uint32_t results = originalValue ^ readRegister32(s,g);
+        uint32_t results = originalValue ^ readRegister32(s, g);
         g->arm->cpsr.N = (results >> 31) & 1;
         g->arm->cpsr.Z = (results == 0);
         writeRegister32(d, results, g);
         break;
     }
     case 2: {
-        uint8_t offset = readRegister8(s,g);
-        uint32_t result = originalValue << offset;
-        if (offset != 0) {
-            g->arm->cpsr.C = (result << (offset - 1)) & 1;
+        uint8_t offset = readRegister8(s, g);
+        uint32_t result = originalValue;
+        if (offset < 32) {
+            if (offset != 0) {
+                g->arm->cpsr.C = (originalValue >> (32 - offset)) & 1;
+                result = originalValue << offset;
+            }
         }
-        g->arm->cpsr.N = (originalValue >> 31) & 1;
-
-        g->arm->cpsr.Z = (result == 0);
+        else if (offset == 32) {
+            g->arm->cpsr.C = originalValue & 1;
+            result = 0;
+        }
+        else {
+            g->arm->cpsr.C = 0;
+            result = 0;
+        }
+        armSetNZ(g, result);
         writeRegister32(d, result, g);
         break;
     }
     case 3: {
-        uint8_t offset = readRegister8(s,g);
-        uint32_t data = readRegister32(d,g);
-        if (offset == 0) offset = 32;
-        uint32_t result = data >> offset;
-        g->arm->cpsr.C = (result >> (offset - 1)) & 1;
-        g->arm->cpsr.N = (result >> 31) & 1;
-        g->arm->cpsr.Z = (result == 0);
+        uint8_t offset = readRegister8(s, g);
+        uint32_t data = readRegister32(d, g);
+        uint32_t result = data;
+        if (offset < 32) {
+            if (offset != 0) {
+                g->arm->cpsr.C = (data >> (offset - 1)) & 1;
+                result = data >> offset;
+            }
+        }
+        else if (offset == 32) {
+            g->arm->cpsr.C = (data >> 31) & 1;
+            result = 0;
+        }
+        else {
+            g->arm->cpsr.C = 0;
+            result = 0;
+        }
+        armSetNZ(g, result);
         writeRegister32(d, result, g);
         break;
     }
     case 4: {
-        uint8_t offset = readRegister8(s,g);
-        uint32_t value = readRegister32(d,g);
-        uint32_t signMask = value & 0x80000000;
-        if (offset == 0) offset = 32;
-        for (int i = 0; i < offset; i++) {
-            value = value >> 1;
-            if (signMask) value |= 0x80000000;
+        uint8_t offset = readRegister8(s, g);
+        uint32_t value = readRegister32(d, g);
+        uint32_t result = value;
+        if (offset < 32) {
+            if (offset != 0) {
+                g->arm->cpsr.C = (value >> (offset - 1)) & 1;
+                result = static_cast<uint32_t>(static_cast<int32_t>(value) >> offset);
+            }
         }
-        g->arm->cpsr.N = (value >> 31) & 1;
-        g->arm->cpsr.Z = (value == 0);
-        g->arm->cpsr.C = (value >> (offset - 1)) & 1;
-        writeRegister32(d, value, g);
+        else {
+            g->arm->cpsr.C = (value >> 31) & 1;
+            result = (value & 0x80000000) ? 0xFFFFFFFF : 0;
+        }
+        armSetNZ(g, result);
+        writeRegister32(d, result, g);
         break;
     }
     case 5: {
-        uint32_t results = originalValue + readRegister32(s,g) + g->arm->cpsr.C;
-        g->arm->cpsr.Z = (results == 0);
-        g->arm->cpsr.C = ((readRegister32(s,g)+ g->arm->cpsr.C) < originalValue);
-        g->arm->cpsr.V = ((int32_t)results < (int32_t)originalValue);
-        g->arm->cpsr.N = (results >> 31) & 1;
+        uint32_t rhs = readRegister32(s, g);
+        uint32_t carry = g->arm->cpsr.C ? 1 : 0;
+        uint32_t results = originalValue + rhs + carry;
+        armSetNZ(g, results);
+        g->arm->cpsr.C = (static_cast<uint64_t>(originalValue) + rhs + carry) > 0xFFFFFFFFull;
+        g->arm->cpsr.V = ((~(originalValue ^ rhs) & (originalValue ^ results)) >> 31) & 1;
         writeRegister32(d, results, g);
         break;
     }
     case 6: {
-        uint32_t results = originalValue - readRegister32(s,g) - g->arm->cpsr.C;
-        g->arm->cpsr.Z = (results == 0);
-        g->arm->cpsr.C = ((readRegister32(s,g)- g->arm->cpsr.C) <= originalValue);
-        g->arm->cpsr.V = ((int32_t)results > (int32_t)originalValue);
-        g->arm->cpsr.N = (results >> 31) & 1;
+        uint32_t rhs = readRegister32(s, g);
+        uint32_t borrow = g->arm->cpsr.C ? 0 : 1;
+        uint32_t rhsWithBorrow = rhs + borrow;
+        uint32_t results = originalValue - rhsWithBorrow;
+        armSetNZ(g, results);
+        g->arm->cpsr.C = static_cast<uint64_t>(originalValue) >= static_cast<uint64_t>(rhs) + borrow;
+        g->arm->cpsr.V = (((originalValue ^ rhs) & (originalValue ^ results)) >> 31) & 1;
         writeRegister32(d, results, g);
         break;
     }
     case 7: {
         uint32_t results = originalValue;
-        uint8_t offset = readRegister8(s,g);
-        uint32_t val = 0;
-        for (int i = 0; i < offset; i++){
-             val = results & 1;
-            results >>= 1;
-            results |= (val << 31);
+        uint8_t offset = readRegister8(s, g);
+        if (offset != 0) {
+            uint8_t amount = offset & 31;
+            if (amount == 0) {
+                g->arm->cpsr.C = (results >> 31) & 1;
+            }
+            else {
+                results = ror(results, amount);
+                g->arm->cpsr.C = (results >> 31) & 1;
+            }
         }
-        if (offset != 0){
-            g->arm->cpsr.C = val;
-        }
-        g->arm->cpsr.N = (results >> 31) & 1;
-        g->arm->cpsr.Z = (results == 0);
+        armSetNZ(g, results);
         writeRegister32(d, results, g);
         break;
     }
     case 8: {
-        uint32_t results = originalValue & readRegister32(s,g);
+        uint32_t results = originalValue & readRegister32(s, g);
         g->arm->cpsr.N = (results >> 31) & 1;
         g->arm->cpsr.Z = (results == 0);
         break;
     }
     case 9: {
-        uint32_t results = 0 - readRegister32(s,g);
-        g->arm->cpsr.Z = (results == 0);
-        g->arm->cpsr.C = (readRegister32(s,g) <= 0);
-        g->arm->cpsr.V = ((int32_t)results == INT32_MIN);
-        g->arm->cpsr.N = (results >> 31) & 1;
+        uint32_t rhs = readRegister32(s, g);
+        uint32_t results = 0  - rhs;
+        armSetSubFlags(g, 0, rhs, results);
         writeRegister32(d, results, g);
 
         break;
     }
     case 0xA: {
-        uint32_t results = originalValue - readRegister32(s,g);
-        g->arm->cpsr.Z = (results == 0);
-        g->arm->cpsr.C = (readRegister32(s,g) <= originalValue);
-        g->arm->cpsr.V = ((int32_t)results > (int32_t)originalValue);
-        g->arm->cpsr.N = (results >> 31) & 1;
+        uint32_t rhs = readRegister32(s, g);
+        uint32_t results = originalValue  - rhs;
+        armSetSubFlags(g, originalValue, rhs, results);
         break;
     }
     case 0xB: {
-        uint32_t results = originalValue + readRegister32(s,g);
-        g->arm->cpsr.Z = (results == 0);
-        g->arm->cpsr.C = (readRegister32(s,g) < originalValue);
-        g->arm->cpsr.V = ((int32_t)results < (int32_t)originalValue);
-        g->arm->cpsr.N = (results >> 31) & 1;
+        uint32_t rhs = readRegister32(s, g);
+        uint32_t results = originalValue + rhs;
+        armSetAddFlags(g, originalValue, rhs, results);
         break;
     }
     case 0xC: {
-        uint32_t results = originalValue | readRegister32(s,g);
+        uint32_t results = originalValue | readRegister32(s, g);
         g->arm->cpsr.N = (results >> 31) & 1;
         g->arm->cpsr.Z = (results == 0);
         writeRegister32(d, results, g);
         break;
     }
     case 0xD: {
-        uint32_t results = originalValue * readRegister32(s,g);
+        uint32_t results = originalValue * readRegister32(s, g);
         g->arm->cpsr.N = (results >> 31) & 1;
         g->arm->cpsr.Z = (results == 0);
         writeRegister32(d, results, g);
         break;
     }
     case 0xE: {
-        uint32_t results = originalValue & ~readRegister32(s,g);
+        uint32_t results = originalValue & ~readRegister32(s, g);
         g->arm->cpsr.N = (results >> 31) & 1;
         g->arm->cpsr.Z = (results == 0);
         writeRegister32(d, results, g);
         break;
     }
     case 0xF: {
-        uint32_t results = ~readRegister32(s,g);
+        uint32_t results = ~readRegister32(s, g);
         g->arm->cpsr.N = (results >> 31) & 1;
         g->arm->cpsr.Z = (results == 0);
         writeRegister32(d, results, g);
@@ -1888,33 +1733,27 @@ void alu(uint16_t t,GBA* g){
         break;
     }
 }
-void hrbe(uint16_t t,GBA* g){
-    
+void hrbe(uint16_t t, GBA* g) {
+
     uint8_t op = (t >> 8) & 3;
     uint8_t msbd = (t >> 7) & 1;
-    uint8_t msbs = (t >> 6) & 1;;
+    uint8_t msbs = (t >> 6) & 1;
     uint8_t s = ((msbs << 3) | ((t >> 3) & 0x7));
     uint8_t d = ((msbd << 3) | (t & 0x7));
-   
-    
-    uint32_t rs = readRegister32(s,g);
-    if (s == 15)rs += 4;
-    uint32_t rd = readRegister32(d,g);
-    if (d == 15)rd += 4;
-   
-    switch (op){
+
+    uint32_t rs = readRegister32(s, g);
+    uint32_t rd = readRegister32(d, g);
+
+    switch (op) {
     case 0: {
         uint32_t results = rd + rs;
-        
+
         writeRegister32(d, results, g);
         break;
     }
     case 1: {
-        uint32_t results = rd - rs;
-        g->arm->cpsr.Z = (results == 0);
-        g->arm->cpsr.C = (rs <= rd);
-        g->arm->cpsr.V = ((int32_t)results > (int32_t)rd);
-        g->arm->cpsr.N = (results >> 31) & 1;
+        uint32_t results = rd -  rs;
+        armSetSubFlags(g, rd, rs, results);
         break;
     }
     case 2: {
@@ -1922,79 +1761,66 @@ void hrbe(uint16_t t,GBA* g){
         break;
     }
     case 3: {
-        //BX
-        if (msbd) {
-            
-            writeRegister32(14, readRegister32(PC,g) + 2, g);
-        }
-        if ((rs & 1)== 0) {
-            g->arm->cpsr.T = 0;
-        }
-        
-        writeRegister32(PC, rs & 0xFFFFFFFE, g);
 
+        if (!msbd) branchExchange(rs, g);
         break;
     }
-  
     default:
         break;
     }
 }
-void lpc(uint16_t t,GBA* g){
+void lpc(uint16_t t, GBA* g) {
     uint8_t d = (t >> 8) & 7;
-    uint8_t nn = t & 0xFF;
-    nn *= 4;
-    uint32_t pc = readRegister32(PC,g) + 4;
-    
-    writeRegister32(d, pc + nn, g);
+    uint32_t nn = (t & 0xFF) << 2;
+    uint32_t pc = readRegister32(PC, g) & ~2u;
+    uint32_t data = read32(pc + nn, g);
+
+    writeRegister32(d, data, g);
 
 }
-void lsro(uint16_t t,GBA* g){
+void lsro(uint16_t t, GBA* g) {
     uint8_t op = (t >> 10) & 3;
     uint8_t o = (t >> 6) & 7;
     uint8_t b = (t >> 3) & 7;
     uint8_t d = t & 7;
-    uint32_t ro = readRegister32(o,g);
-    uint32_t rb = readRegister32(b,g);
-    uint32_t rd = readRegister32(d,g);
+    uint32_t ro = readRegister32(o, g);
+    uint32_t rb = readRegister32(b, g);
+    uint32_t rd = readRegister32(d, g);
     switch (op) {
     case 0: {
-        //todo
-        write32(rb + ro, d, g);
+        write32(rb + ro, rd, g);
         break;
     }
     case 1: {
-        //todo
-        write8(rb + ro, d, g);
+        write8(rb + ro, static_cast<uint8_t>(rd), g);
         break;
     }
     case 2: {
-        
-        writeRegister32(d, rb + ro, g);
+
+        writeRegister32(d, read32(rb + ro, g), g);
         break;
     }
     case 3: {
-        writeRegister8(d, rb + ro, g);
+        writeRegister32(d, read8(rb + ro, g), g);
         break;
     }
     }
 }
-void lshalfword(uint16_t t,GBA* g){
+void lshalfword(uint16_t t, GBA* g) {
     uint8_t op = (t >> 10) & 3;
     uint8_t o = (t >> 6) & 7;
     uint8_t b = (t >> 3) & 7;
     uint8_t d = t & 7;
-    uint32_t ro = readRegister32(o,g);
-    uint32_t rb = readRegister32(b,g);
-    uint32_t rd = readRegister32(d,g);
+    uint32_t ro = readRegister32(o, g);
+    uint32_t rb = readRegister32(b, g);
+    uint32_t rd = readRegister32(d, g);
     switch (op) {
     case 0: {
-        //todo
-        write16(rb + ro, d, g);
+        write16(rb + ro, static_cast<uint16_t>(rd), g);
         break;
     }
     case 1: {
-        uint32_t value = (rb + ro) & 0xFF;
+        uint32_t value = read8(rb + ro, g);
         if ((value >> 7) & 1) {
             value |= 0xFFFFFF00;
         }
@@ -2002,12 +1828,12 @@ void lshalfword(uint16_t t,GBA* g){
         break;
     }
     case 2: {
-        writeRegister16(d, rb + ro, g);
+        writeRegister32(d, read16(rb + ro, g), g);
         break;
-       
+
     }
     case 3: {
-        uint32_t value = (rb + ro) & 0xFFFF;
+        uint32_t value = read16(rb + ro, g);
         if ((value >> 15) & 1) {
             value |= 0xFFFF0000;
         }
@@ -2017,86 +1843,79 @@ void lshalfword(uint16_t t,GBA* g){
     }
 
 }
-void lsio(uint16_t t,GBA* g) {
-    uint8_t op = (t >> 10) & 3;
-   
+void lsio(uint16_t t, GBA* g) {
+    uint8_t op = (t >> 11) & 3;
+
     uint8_t nn = (t >> 6) & 0x1F;
     uint8_t b = (t >> 3) & 7;
     uint8_t d = t & 7;
-   
-    uint32_t rb = readRegister32(b,g);
-    uint32_t rd = readRegister32(d,g);
+
+    uint32_t rb = readRegister32(b, g);
+    uint32_t rd = readRegister32(d, g);
     switch (op) {
     case 0: {
-        //todo
-        write32(rb + nn, d, g);
+        write32(rb + (nn << 2), rd, g);
         break;
     }
     case 1: {
-        
-        writeRegister32(d, rb+nn, g);
+
+        writeRegister32(d, read32(rb + (nn << 2), g), g);
         break;
-        
+
     }
     case 2: {
-       //todo
-        write8(rb + nn, d, g);
+        write8(rb + nn, static_cast<uint8_t>(rd), g);
         break;
 
     }
     case 3: {
-        nn &= 0x1F;
-        
-        writeRegister8(d, rb+nn, g);
-        
+        writeRegister32(d, read8(rb + nn, g), g);
+
         break;
     }
     }
 
 }
-void lsh(uint16_t t,GBA* g) {
-    uint8_t op = (t >> 10) & 1;
+void lsh(uint16_t t, GBA* g) {
+    uint8_t op = (t >> 11) & 1;
 
     uint8_t nn = (t >> 6) & 0x1F;
     uint8_t b = (t >> 3) & 7;
     uint8_t d = t & 7;
 
-    uint32_t rb = readRegister32(b,g);
-    uint32_t rd = readRegister32(d,g);
+    uint32_t rb = readRegister32(b, g);
+    uint32_t rd = readRegister32(d, g);
     switch (op) {
     case 0: {
-        //todo
-        write16(rb + nn, d, g);
+        write16(rb + (nn << 1), static_cast<uint16_t>(rd), g);
         break;
     }
     case 1: {
-       
-        writeRegister16(d, rb + nn, g);
+
+        writeRegister32(d, read16(rb + (nn << 1), g), g);
         break;
 
     }
-  
+
     }
 
 }
-void ldsp(uint16_t t,GBA* g) {
-    uint8_t op = (t >> 10) & 1;
+void ldsp(uint16_t t, GBA* g) {
+    uint8_t op = (t >> 11) & 1;
 
-    uint8_t nn = t  & 0xFF;
+    uint8_t nn = t & 0xFF;
     uint8_t d = (t >> 8) & 7;
-   
 
-    uint32_t sp = readRegister32(SP,g);
-    uint32_t rd = readRegister32(d,g);
+    uint32_t sp = readRegister32(SP, g);
+    uint32_t rd = readRegister32(d, g);
     switch (op) {
     case 0: {
-        //todo
-        write32(sp + nn, d, g);
+        write32(sp + (nn << 2), rd, g);
         break;
     }
     case 1: {
-        
-        writeRegister32(d, sp+nn, g);
+
+        writeRegister32(d, read32(sp + (nn << 2), g), g);
         break;
 
     }
@@ -2104,20 +1923,20 @@ void ldsp(uint16_t t,GBA* g) {
     }
 
 }
-void gda(uint16_t t,GBA* g) {
+void gda(uint16_t t, GBA* g) {
     uint8_t op = (t >> 11) & 1;
     uint8_t d = (t >> 8) & 7;
     uint8_t nn = t & 0xFF;
-    switch (op){
+    switch (op) {
     case 0: {
-        uint32_t pc = readRegister32(PC,g) + 4;
-        
-        writeRegister32(d, pc + nn, g);
+        uint32_t pc = readRegister32(PC, g) & ~2u;
+
+        writeRegister32(d, pc + (nn << 2), g);
         break;
     }
     case 1: {
-        uint32_t sp = readRegister32(SP,g);
-        writeRegister32(d, sp + nn, g);
+        uint32_t sp = readRegister32(SP, g);
+        writeRegister32(d, sp + (nn << 2), g);
         break;
     }
     default:
@@ -2125,51 +1944,65 @@ void gda(uint16_t t,GBA* g) {
     }
 
 }
-void aosp(uint16_t t,GBA* g) {
+void aosp(uint16_t t, GBA* g) {
     uint32_t imm7 = t & 0x7F;
     uint32_t offset = imm7 << 2;
-    uint32_t sp = readRegister32(SP,g);
-    writeRegister32(SP, sp + offset, g);
+    uint32_t sp = readRegister32(SP, g);
+    if ((t >> 7) & 1) {
+        writeRegister32(SP, sp - offset, g);
+    }
+    else {
+        writeRegister32(SP, sp + offset, g);
+    }
 
 }
-void ppr(uint16_t t,GBA* g) {
+void ppr(uint16_t t, GBA* g) {
     uint8_t op = (t >> 11) & 1;
     uint8_t lrPc = (t >> 8) & 1;
     uint8_t registersUsed = t & 0xFF;
-    switch (op){
+    switch (op) {
     case 0: {
-        for (int i = 0; i < 8; i++){
-            uint8_t bit = (registersUsed >> 7) & 1;
-            if (bit) {
-                write32(readRegister32(SP,g), readRegister32(i,g),g);
-                writeRegister32(SP, readRegister32(SP, g) - 4,g);
+        uint32_t sp = readRegister32(SP, g);
+        uint32_t count = lrPc;
+        for (int i = 0; i < 8; i++) {
+            if ((registersUsed >> i) & 1) {
+                count++;
             }
-            
+        }
 
+        sp -= count * 4;
+        uint32_t address = sp;
+        for (int i = 0; i < 8; i++) {
+            uint8_t bit = (registersUsed >> i) & 1;
+            if (bit) {
+                write32(address, readRegister32(i, g), g);
+                address += 4;
+            }
         }
+
         if (lrPc) {
-            write32(readRegister32(SP,g), readRegister32(14,g),g);
-            writeRegister32(SP, readRegister32(SP, g) - 4, g);
+            write32(address, readRegister32(14, g), g);
         }
+        writeRegister32(SP, sp, g);
         break;
     }
     case 1: {
+        uint32_t sp = readRegister32(SP, g);
         for (int i = 0; i < 8; i++) {
-            uint8_t bit = (registersUsed >> 7) & 1;
+            uint8_t bit = (registersUsed >> i) & 1;
             if (bit) {
-                uint32_t data = read32(readRegister32(SP,g),g);
-                
-                writeRegister32(i, data,g);
-                writeRegister32(SP, readRegister32(SP,g) + 4,g);
+                uint32_t data = read32(sp, g);
+
+                writeRegister32(i, data, g);
+                sp += 4;
             }
         }
         if (lrPc) {
-            uint32_t data = read32(readRegister32(SP, g), g);
-            
-            
+            uint32_t data = read32(sp, g);
             writeRegister32(PC, data, g);
-            writeRegister32(SP, readRegister32(PC, g) + 4, g);
+            sp += 4;
         }
+        writeRegister32(SP, sp, g);
 
         break;
     }
@@ -2178,20 +2011,20 @@ void ppr(uint16_t t,GBA* g) {
     }
 
 }
-void mls(uint16_t t,GBA* g) {
+void mls(uint16_t t, GBA* g) {
     uint8_t op = (t >> 11) & 1;
     uint8_t baseRegister = (t >> 8) & 7;
     uint8_t usedRegisters = t & 0xFF;
-    uint32_t baseAdd = readRegister32(baseRegister,g);
+    bool baseInList = ((usedRegisters >> baseRegister) & 1) != 0;
+    uint32_t baseAdd = readRegister32(baseRegister, g);
     switch (op) {
     case 0: {
         for (int i = 0; i < 8; i++) {
-            uint8_t bit = (usedRegisters >> 7) & 1;
+            uint8_t bit = (usedRegisters >> i) & 1;
             if (bit) {
-                write32(baseAdd, readRegister32(i,g),g);
+                write32(baseAdd, readRegister32(i, g), g);
                 baseAdd += 4;
             }
-
 
         }
 
@@ -2199,75 +2032,66 @@ void mls(uint16_t t,GBA* g) {
     }
     case 1: {
         for (int i = 0; i < 8; i++) {
-            uint8_t bit = (usedRegisters >> 7) & 1;
+            uint8_t bit = (usedRegisters >> i) & 1;
             if (bit) {
                 uint32_t data = read32(baseAdd, g);
-                
-                writeRegister32(i, data,g);
-                baseAdd+=4;
+
+                writeRegister32(i, data, g);
+                baseAdd += 4;
             }
         }
         break;
     }
     }
-    writeRegister32(baseRegister, baseAdd,g);
+    if (op == 0 || !baseInList) {
+        writeRegister32(baseRegister, baseAdd, g);
+    }
 
 }
-void cBranch(uint16_t t,GBA* g) {
+void cBranch(uint16_t t, GBA* g) {
     uint8_t op = (t >> 8) & 15;
-    uint16_t offset = t & 15;
-    int16_t signedOffset = (int8_t)offset;
-    if (conditionField(op,g)) {
-        
-        writeRegister32(PC, readRegister32(PC,g) + (signedOffset << 1), g);
+    int32_t signedOffset = thumbSignExtend(t & 0xFF, 8);
+    if (conditionField(uint32_t(op) << 28, g)) {
+
+        writeRegister32(PC, readRegister32(PC, g) + (signedOffset * 2), g);
     }
 
 }
-void unCBranch(uint16_t t,GBA* g) {
-    int16_t signedOffset = (int16_t)(t & 0x7FF);
-    writeRegister32(PC, readRegister32(PC, g) + (signedOffset << 1), g);
+void unCBranch(uint16_t t, GBA* g) {
+    int32_t signedOffset = thumbSignExtend(t & 0x7FF, 11);
+    writeRegister32(PC, readRegister32(PC, g) + (signedOffset * 2), g);
 
 }
-void longBranchL(uint16_t t,GBA* g) {
-    uint16_t offset = t & 0x7F;
-    int16_t nn = (int16_t)offset;
-    writeRegister32(14, readRegister32(PC, g) + (nn << 12), g);
-    writeRegister32(PC, readRegister32(14, g) + (nn << 1), g);
-    writeRegister32(14, (readRegister32(PC, g)+2)|1, g);
-    
- 
-    
-    
+void longBranchL(uint16_t t, GBA* g)
+{
+    uint16_t format = (t & 0xF800);
+    uint16_t offset = t & 0x07FF;
 
+    if (format == 0xF000)
+    {
+        int32_t high = thumbSignExtend(offset, 11);
+
+        writeRegister32(
+            LR,
+            readRegister32(PC, g) + (high * 4096),
+            g
+        );
+    }
+    if (format == 0xF800) {
+        uint32_t target =
+            readRegister32(LR, g) + (offset << 1);
+
+        uint32_t returnAddr =
+            (readRegister32(PC, g) - 2) | 1;
+
+        writeRegister32(LR, returnAddr, g);
+        writeRegister32(PC, target, g);
+    }
 }
-void sib(uint16_t t,GBA* g) {
-    uint8_t op = (t >> 8) & 0xFF;
-    uint8_t nn = t & 0xFF;
-    uint32_t pc = readRegister32(PC,g)+2;
-    uint32_t packedCpsr = packCPSR(g);
-    switch (op){
-    case 0xDF: {
-        updateModeCpsr(1,0,0,1,1,g);
-        writeRegister32(14, pc,g);
-        g->arm->cpuRegisters.SPSR[0] = packedCpsr;
-        writeRegister8(PC, 0x08,g);
-
-        break;
-    }
-    case 0xBE: {
-        //17
-        updateModeCpsr(1, 0, 1, 1, 1,g);
-        writeRegister32(14, pc+2, g);
-        g->arm->cpuRegisters.SPSR[0] = packedCpsr;
-        writeRegister8(PC, 0x0C, g);
-        break;
-    }
-    default:
-        break;
-    }
-
-
+void sib(uint16_t, GBA* g) {
+    softwareInterrupt(g);
 }
+
 void genCPSR(uint8_t cBits, uint8_t TorA, currentMode mode,GBA* g){
     uint32_t temp = 0;
     temp |= (cBits << 27);
@@ -2468,7 +2292,7 @@ void write32(uint32_t address, uint32_t data, GBA* g) {
 void writePC(GBA* g, uint32_t data) {
     g->arm->pipe.size = 0;
     g->arm->refill = true;
-    g->arm->cpuRegisters.Register[PC] = data;
+    g->arm->cpuRegisters.Register[PC] = data & (g->arm->cpsr.T ? ~1u : ~3u);
 }
 uint32_t readRegister32(uint8_t r, GBA* g){
     switch (g->arm->cpuRegisters.cMode) {
